@@ -79,7 +79,7 @@ pub fn changes_json() -> String {
         "https://github.com/ggml-org/llama.cpp/commits/master".to_string()
     };
     if local.is_empty() || remote.is_empty() {
-        return changes_error(&local, &remote, &web_url, "เช็ก commit ล่าสุดไม่ได้");
+        return changes_error(&local, &remote, &web_url, "Could not check the latest commit");
     }
     if local == remote {
         return format!(
@@ -99,18 +99,18 @@ pub fn changes_json() -> String {
         .output()
     {
         Ok(o) => o,
-        Err(e) => return changes_error(&local, &remote, &web_url, &format!("เรียก GitHub API ไม่ได้: {}", e)),
+        Err(e) => return changes_error(&local, &remote, &web_url, &format!("Could not reach the GitHub API: {}", e)),
     };
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         let detail = stderr.lines().last().unwrap_or("curl failed");
-        let msg = format!("GitHub API ตอบ error ({}) — อาจติด rate limit ลองกดใหม่ภายหลัง หรือเปิด diff บน GitHub", detail.chars().take(120).collect::<String>());
+        let msg = format!("GitHub API returned an error ({}). This may be a rate limit. Try again later, or open the diff on GitHub.", detail.chars().take(120).collect::<String>());
         return changes_error(&local, &remote, &web_url, &msg);
     }
     let body_text = String::from_utf8_lossy(&out.stdout).to_string();
     let root = match parse_json(&body_text) {
         Some(v) => v,
-        None => return changes_error(&local, &remote, &web_url, "parse JSON จาก GitHub ไม่สำเร็จ"),
+        None => return changes_error(&local, &remote, &web_url, "Could not parse the JSON from GitHub"),
     };
 
     let mut commits_entries: Vec<String> = Vec::new();
@@ -218,12 +218,12 @@ pub fn update_status_json() -> String {
 }
 
 pub fn start_update() -> Result<String, String> {
-    if update_running() { return Err("กำลังอัปเดตอยู่แล้ว".into()); }
+    if update_running() { return Err("An update is already running".into()); }
     let script = paths::base_dir().join("update-llama.sh");
-    if !script.is_file() { return Err(format!("ไม่พบ {}", script.display())); }
+    if !script.is_file() { return Err(format!("Not found: {}", script.display())); }
     let _ = fs::create_dir_all(paths::logs_dir());
     let logf = OpenOptions::new().create(true).write(true).truncate(true).open(paths::update_log())
-        .map_err(|e| format!("เปิด update.log ไม่ได้: {}", e))?;
+        .map_err(|e| format!("Cannot open update.log: {}", e))?;
     let logf2 = logf.try_clone().map_err(|e| e.to_string())?;
     let child = Command::new(&script)
         .stdin(Stdio::null())
@@ -232,7 +232,7 @@ pub fn start_update() -> Result<String, String> {
         .current_dir(paths::base_dir())
         .env("TERM", "dumb")
         .spawn()
-        .map_err(|e| format!("spawn update ไม่สำเร็จ: {}", e))?;
+        .map_err(|e| format!("Failed to start the update: {}", e))?;
     let pid = child.id();
     let _ = fs::write(paths::update_pid_file(), pid.to_string());
     if let Ok(mut g) = UPDATE_EXIT.lock() { *g = None; }

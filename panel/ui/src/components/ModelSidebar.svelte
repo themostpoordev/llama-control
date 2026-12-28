@@ -27,18 +27,18 @@
     </h2>
     <div class="flex items-center gap-1.5">
       <span class="font-mono text-[10.5px] t-dim">{filtered.length}/{app.models.length}</span>
-      <button class="btn btn-xs btn-ghost !p-1" onclick={rescan} disabled={scanning} title="สแกนโฟลเดอร์โมเดลใหม่">
+      <button class="btn btn-xs btn-ghost !p-1" onclick={rescan} disabled={scanning} title="Rescan model folders" aria-label="Rescan model folders">
         <RefreshCw size={12} class={scanning ? 'spin' : ''} />
       </button>
     </div>
   </div>
   <div class="relative">
     <Search size={13} class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 t-dim" />
-    <input class="input !pl-7 !text-[12px]" placeholder="ค้นหาโมเดล..." bind:value={app.modelSearch} />
+    <input class="input !pl-7 !text-[12px]" placeholder="Search models..." bind:value={app.modelSearch} />
   </div>
   <div class="scroll-thin flex flex-col gap-2 overflow-y-auto pr-0.5">
     {#each filtered as m (m.path)}
-      <button class="model-item" class:selected={m.path === app.config.model} onclick={() => app.selectModel(m)}>
+      <button class="model-item {m.path === app.config.model ? 'selected' : ''}" onclick={() => app.selectModel(m)}>
         <div class="break-words text-[12px] font-semibold leading-snug t-ink">{m.name}</div>
         <div class="mt-1 break-all text-[10.5px] t-dim">{m.folder}</div>
         <div class="mt-2 flex flex-wrap gap-1.5">
@@ -54,14 +54,15 @@
         </div>
       </button>
     {:else}
-      <p class="px-1 py-4 text-center text-[12px] t-dim">ไม่พบโมเดล .gguf</p>
+      <p class="px-1 py-4 text-center text-[12px] t-dim">No .gguf models found</p>
     {/each}
   </div>
-  <div class="mt-auto border-t border-dashed border-line pt-2.5 text-[10.5px] leading-relaxed t-dim">
+  <div class="mt-auto flex flex-col gap-2 border-t border-dashed border-line pt-2.5 text-[10.5px] leading-relaxed t-dim">
+    <button class="btn btn-xs self-start" onclick={() => app.changeModel()}>All models</button>
     <div><FolderOpen size={11} class="mr-1 inline -translate-y-px" />{prettyRoot((app.modelRoots && app.modelRoots[0]) || '~/LLM_Ai/models')}</div>
     {#if app.modelRoots && app.modelRoots.length > 1}
-      <div class="truncate title={app.modelRoots.slice(1).join(', ')}">+{app.modelRoots.length - 1} โฟลเดอร์เพิ่มเติม</div>
+      <div class="truncate" title={app.modelRoots.slice(1).join(', ')}>+{app.modelRoots.length - 1} more folders via LLAMA_MODEL_DIRS</div>
     {/if}
-    <div class="mt-0.5">สแกนอัตโนมัติ · รองรับ GGUF / split / ไม่มี mmproj</div>
+    <div>Auto-scan · GGUF, split shards, optional mmproj</div>
   </div>
 </aside>

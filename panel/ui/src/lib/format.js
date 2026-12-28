@@ -8,6 +8,10 @@ export function baseName(p) {
   return (p || '').split('/').filter(Boolean).pop() || ''
 }
 
+export function shortPath(p) {
+  return (p || '').replace(/^\/home\/[^/]+/, '~').replace(/^\/root(?=\/|$)/, '~')
+}
+
 export function quantFromName(n) {
   const m = (n || '').match(/(IQ\d[A-Z0-9_]*|Q\d[A-Z0-9_]*|BF16|F16|F32|MXFP4)/i)
   return m ? m[1].toUpperCase() : ''
@@ -16,7 +20,7 @@ export function quantFromName(n) {
 export function fmtDate(s) {
   if (!s) return ''
   try {
-    return new Date(s).toLocaleDateString('th-TH', { year: 'numeric', month: 'short', day: 'numeric' })
+    return new Date(s).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
   } catch {
     return s
   }

@@ -22,9 +22,9 @@ if ! panel_up; then
 fi
 
 if ! panel_up; then
-  command -v notify-send >/dev/null 2>&1 && notify-send -u critical -a "llama.cpp" -i "$ICON" "Llama Control" "เริ่ม panel ไม่สำเร็จ — ดู $LOG_DIR/panel.log" >/dev/null 2>&1 || true
+  command -v notify-send >/dev/null 2>&1 && notify-send -u critical -a "llama.cpp" -i "$ICON" "Llama Control" "Failed to start panel. See $LOG_DIR/panel.log" >/dev/null 2>&1 || true
   if command -v kdialog >/dev/null 2>&1; then
-    kdialog --title "Llama Control" --sorry "เริ่ม panel ไม่สำเร็จ\nดู log: $LOG_DIR/panel.log" >/dev/null 2>&1 || true
+    kdialog --title "Llama Control" --sorry "Panel failed to start\nLog: $LOG_DIR/panel.log" >/dev/null 2>&1 || true
   fi
   exit 1
 fi

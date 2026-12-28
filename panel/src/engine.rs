@@ -266,12 +266,12 @@ pub fn start_engine(body: &J) -> Result<String, String> {
     let cfg = Config::from_body(body);
     let _ = fs::create_dir_all(paths::logs_dir());
     let cfg = crate::config::save_config(&cfg);
-    if !Path::new(&cfg.model).is_file() { return Err(format!("ไม่พบไฟล์โมเดล: {}", cfg.model)); }
-    if !cfg.mmproj.is_empty() && !Path::new(&cfg.mmproj).is_file() { return Err(format!("ไม่พบไฟล์ mmproj: {}", cfg.mmproj)); }
+    if !Path::new(&cfg.model).is_file() { return Err(format!("Model file not found: {}", cfg.model)); }
+    if !cfg.mmproj.is_empty() && !Path::new(&cfg.mmproj).is_file() { return Err(format!("mmproj file not found: {}", cfg.mmproj)); }
     if cfg.spec_type != "none" && !cfg.draft_model.is_empty() && !Path::new(&cfg.draft_model).is_file() {
-        return Err(format!("ไม่พบไฟล์ draft model: {}", cfg.draft_model));
+        return Err(format!("Draft model file not found: {}", cfg.draft_model));
     }
-    if !paths::server_bin().is_file() { return Err(format!("ไม่พบ engine: {}", paths::server_bin().display())); }
+    if !paths::server_bin().is_file() { return Err(format!("Engine binary not found: {}", paths::server_bin().display())); }
 
     stop_engine();
     let cmd = build_command(&cfg);
@@ -281,7 +281,7 @@ pub fn start_engine(body: &J) -> Result<String, String> {
         _ => runtime,
     };
     let logf = OpenOptions::new().create(true).write(true).truncate(true).open(paths::server_log())
-        .map_err(|e| format!("เปิด server.log ไม่ได้: {}", e))?;
+        .map_err(|e| format!("Cannot open server.log: {}", e))?;
     let logf2 = logf.try_clone().map_err(|e| e.to_string())?;
     let child = Command::new(&cmd[0])
         .args(&cmd[1..])
@@ -292,7 +292,7 @@ pub fn start_engine(body: &J) -> Result<String, String> {
         .env("LD_LIBRARY_PATH", env_ld)
         .env("GGML_CUDA_ENABLE_UNIFIED_MEMORY", "1")
         .spawn()
-        .map_err(|e| format!("spawn llama-server ไม่สำเร็จ: {}", e))?;
+        .map_err(|e| format!("Failed to start llama-server: {}", e))?;
     let pid = child.id();
     let _ = fs::write(paths::pid_file(), pid.to_string());
     let cmd_json = format!("[{}]", cmd.iter().map(|a| esc(a)).collect::<Vec<_>>().join(","));

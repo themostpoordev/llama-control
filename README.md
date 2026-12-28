@@ -16,6 +16,8 @@ English | [ไทย](./README-TH.md)
 - Manages sampling presets for temperature, top-p, top-k, min-p, and repeat penalty.
 - Shows live logs for llama-server and for engine updates.
 - Checks the installed engine commit against llama.cpp master. The update dialog lists commits, changed files, and patches from GitHub. Pressing update runs `update-llama.sh` inside the panel.
+- Starts with a model picker, then shows the full load and sampling config on one page.
+- Exposes engine, MoE, draft, sampler, DRY, XTC, Mirostat, dynamic temperature, adaptive-p, RoPE, YaRN, and memory options in clearly separated sections. An extra arguments field accepts any other llama-server flag.
 - Watches the browser connection. Closing the UI stops llama-server and the panel after about 12 seconds. Minimizing the window keeps everything running. An update already in progress is allowed to finish first.
 - Includes a desktop launcher that opens the UI in a Chrome app window.
 
@@ -35,7 +37,7 @@ logs.rs     log tailing and ANSI cleanup
 web.rs      HTTP routes, SSE heartbeat, idle watchdog
 ```
 
-The frontend lives in `panel/ui/src`. Shared helpers are in `lib`, and screens are split into components under `components`.
+The frontend lives in `panel/ui/src`. Shared helpers are in `lib`. The model picker and layout are in `components`, and the flat config sections are in `components/sections`.
 
 ## Requirements
 
@@ -117,7 +119,7 @@ These files are ignored by git. Delete them to reset the panel.
 - The panel only runs on Linux. It reads `/proc/meminfo`, calls `nvidia-smi`, and uses Chrome or `xdg-open`.
 - GPU values refresh every four seconds. RAM is shown as used over total, calculated from `/proc/meminfo` as total minus free, buffers, cache, and reclaimable memory.
 - The update check uses `git ls-remote`. The changelog uses the unauthenticated GitHub compare API and can hit rate limits.
-- The interface text is in Thai.
+- The interface text is in English.
 - There is no license file in this repository yet.
 
 ## Measured on this machine
@@ -129,7 +131,7 @@ These numbers came from one prompt and seed, 256 generated tokens, three runs on
 | LM Studio bundled llama.cpp b13632 | 30.36 tok/s | 214.9 tok/s |
 | Local build from llama.cpp 7635c1f | 30.90 tok/s | 297.4 tok/s |
 
-The local build used CUDA 13.5.1, `sm_86-real`, and `-march=native`. These runs happened on the `7635c1f` build. The engine is now on `6a1e889` and has not been measured again. Decode speed is limited by memory bandwidth, so generation speed changed little. Prompt evaluation improved more.
+The local build used CUDA 13.5.1, `sm_86-real`, and `-march=native`. These runs happened on the `7635c1f` build. The engine is now on `fb64e15` and has not been measured again. Decode speed is limited by memory bandwidth, so generation speed changed little. Prompt evaluation improved more.
 
 The test config used context 131072, GPU layers 99, Flash Attention on, unified KV, f16 KV cache, 8 threads, batch 256 and ubatch 128, one slot, reasoning effort `xhigh`, temperature 0.7, top-k 40, top-p 0.95, min-p 0, repeat penalty 1.05, and draft-dflash with `DFlash2-Muse-Glimmer-1.5-30B-LowVRAM-L3.gguf` at n-max 4.
 

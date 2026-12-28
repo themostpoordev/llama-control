@@ -14,13 +14,13 @@
   <div class="flex flex-wrap items-center gap-2">
     {#if app.savingNote}<span class="mr-1 text-[11px] t-dim">{app.savingNote}</span>{/if}
     <button class="btn btn-primary" onclick={() => app.startEngine()} disabled={app.busyUpdate}>
-      {#if app.status === 'running' || app.status === 'starting'}<RotateCw size={14} /> โหลดใหม่{:else}<Play size={14} /> โหลดและรัน{/if}
+      {#if app.status === 'running' || app.status === 'starting'}<RotateCw size={14} /> Reload{:else}<Play size={14} /> Load and run{/if}
     </button>
     <button class="btn btn-danger" onclick={() => app.stopEngine()} disabled={app.busyUpdate || app.status === 'stopped'}>
-      <Square size={13} /> หยุด
+      <Square size={13} /> Stop
     </button>
     <button class="btn" onclick={() => app.openChat()} disabled={app.status !== 'running'}>
-      <ExternalLink size={14} /> เปิด Chat UI
+      <ExternalLink size={14} /> Open Chat UI
     </button>
   </div>
 </div>

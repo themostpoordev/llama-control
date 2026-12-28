@@ -16,6 +16,8 @@
 - สร้าง แก้ไข และลบ sampling preset สำหรับ temperature, top-p, top-k, min-p และ repeat penalty
 - ดู log ของ llama-server และ log ของการอัปเดตแบบสด
 - เทียบ commit ของ engine ที่ติดตั้งอยู่กับ master ของ llama.cpp แล้วเปิดหน้าต่างรายละเอียดที่แสดง commit, ไฟล์ที่เปลี่ยน และ patch จาก GitHub กดอัปเดตแล้วจะรัน `update-llama.sh` ในแผงนี้เลย
+- เปิดมาก่อนด้วยหน้าเลือกโมเดล แล้วค่อยแสดง config ทั้งหมดของโหลดและ sampling ในหน้าเดียว
+- ตั้งค่า engine, MoE, draft, sampler, DRY, XTC, Mirostat, dynamic temperature, adaptive-p, RoPE, YaRN และหน่วยความจำ แยกหัวข้อชัดเจน และมีช่อง extra arguments ใส่ flag อื่นของ llama-server ได้ทุกตัว
 - คอยดูการเชื่อมต่อจากหน้าเว็บ ปิดหน้าต่างแล้ว llama-server กับ panel จะหยุดเองในประมาณ 12 วินาที ถ้าย่อหน้าต่างไว้จะยังรันต่อ ถ้ากำลังอัปเดตอยู่จะรอให้เสร็จก่อน
 - มีไฟล์ launcher สำหรับหน้าเดสก์ท็อป เปิด UI ในหน้าต่าง Chrome
 
@@ -35,7 +37,7 @@ logs.rs     อ่านท้าย log และล้าง ANSI
 web.rs      HTTP route, SSE heartbeat, ตัวปิดเมื่อไม่มีคนใช้
 ```
 
-Frontend อยู่ใน `panel/ui/src` โดย helper อยู่ที่ `lib` และหน้าจอแยกเป็น component อยู่ที่ `components`
+Frontend อยู่ใน `panel/ui/src` โดย helper อยู่ที่ `lib` หน้าเลือกโมเดลกับ layout อยู่ใน `components` และ config แต่ละหัวข้ออยู่ใน `components/sections`
 
 ## สิ่งที่ต้องมี
 
@@ -117,7 +119,7 @@ UI ของ panel อยู่ที่ `http://127.0.0.1:8090` หลังโ
 - panel รันบน Linux อย่างเดียว เพราะอ่าน `/proc/meminfo`, เรียก `nvidia-smi` และใช้ Chrome หรือ `xdg-open`
 - ค่าของ GPU อัปเดตทุก 4 วินาที ค่า RAM แสดงเป็น used/total คำนวณจาก `/proc/meminfo` เป็น total ลบด้วย free, buffers, cache และ reclaimable
 - ตัวเช็กอัปเดตใช้ `git ls-remote` ส่วน changelog ใช้ GitHub compare API แบบไม่ login จึงติด rate limit ได้
-- ข้อความใน UI เป็นภาษาไทย
+- ข้อความใน UI เป็นภาษาอังกฤษ
 - repo นี้ยังไม่มีไฟล์ license
 
 ## ค่าที่วัดบนเครื่องนี้
@@ -129,7 +131,7 @@ UI ของ panel อยู่ที่ `http://127.0.0.1:8090` หลังโ
 | LM Studio bundled llama.cpp b13632 | 30.36 tok/s | 214.9 tok/s |
 | Local build จาก llama.cpp 7635c1f | 30.90 tok/s | 297.4 tok/s |
 
-ตัว build ใช้ CUDA 13.5.1, `sm_86-real` และ `-march=native` ตัวเลขชุดนี้วัดตอน build `7635c1f` ตอนนี้ engine อยู่ที่ `6a1e889` ยังไม่ได้วัดซ้ำ ความเร็ว decode ติด memory bandwidth ความเร็วจึงต่างกันไม่มาก ส่วน prompt eval ดีขึ้นกว่า
+ตัว build ใช้ CUDA 13.5.1, `sm_86-real` และ `-march=native` ตัวเลขชุดนี้วัดตอน build `7635c1f` ตอนนี้ engine อยู่ที่ `fb64e15` ยังไม่ได้วัดซ้ำ ความเร็ว decode ติด memory bandwidth ความเร็วจึงต่างกันไม่มาก ส่วน prompt eval ดีขึ้นกว่า
 
 ค่าในรอบวัดคือ context 131072, GPU layers 99, Flash Attention on, unified KV, KV f16, threads 8, batch 256, ubatch 128, หนึ่ง slot, reasoning effort `xhigh`, temperature 0.7, top-k 40, top-p 0.95, min-p 0, repeat penalty 1.05 และ draft-dflash กับ `DFlash2-Muse-Glimmer-1.5-30B-LowVRAM-L3.gguf` ที่ n-max 4
 

@@ -1,12 +1,13 @@
 import { api } from './api.js'
 import { normalizeClient, defaultConfigForModel } from './config.js'
-import { baseName } from './format.js'
+import { baseName, fmtBytes } from './format.js'
 
 const SAMPLE_FIELDS = ['temperature', 'top_p', 'top_k', 'min_p', 'repeat_penalty']
 
 export class ControlState {
   loaded = $state(false)
   loadError = $state('')
+  modelChosen = $state(false)
   models = $state([])
   drafts = $state([])
   presets = $state([])
@@ -18,7 +19,6 @@ export class ControlState {
   updateInfo = $state(null)
   updateChecking = $state(false)
   config = $state({})
-  tab = $state('engine')
   modelSearch = $state('')
   savingNote = $state('')
   alertKind = $state('ok')
@@ -55,10 +55,10 @@ export class ControlState {
     return p ? baseName(p) : ''
   }
   get statusLabel() {
-    if (this.status === 'running') return 'กำลังรัน'
-    if (this.status === 'starting') return 'กำลังโหลดโมเดล...'
-    if (this.status === 'panel-error') return 'เชื่อมต่อ panel ไม่ได้'
-    return 'หยุดอยู่'
+    if (this.status === 'running') return 'Running'
+    if (this.status === 'starting') return 'Loading model...'
+    if (this.status === 'panel-error') return 'Panel disconnected'
+    return 'Idle'
   }
   get statusDotClass() {
     if (this.status === 'running') return 'dot dot-running'
@@ -77,7 +77,7 @@ export class ControlState {
   }
   get mmprojOptions() {
     const model = this.selectedModel
-    const opts = [{ value: '', label: model && !(model.mmprojs || []).length ? '— โมเดลนี้ไม่มี mmproj (text-only) —' : '— ไม่ใช้ mmproj —' }]
+    const opts = [{ value: '', label: model && !(model.mmprojs || []).length ? 'No mmproj for this model (text-only)' : 'No mmproj' }]
     const seen = new Set()
     if (model) {
       for (const p of (model.mmprojs || [])) {
@@ -91,10 +91,10 @@ export class ControlState {
     return opts
   }
   get draftOptions() {
-    const opts = [{ value: '', label: '— ไม่ใช้ —' }]
+    const opts = [{ value: '', label: 'None' }]
     for (const d of this.drafts) {
       const tag = d.dedicated ? ' · draft' : ''
-      opts.push({ value: d.path, label: `${d.name} (${fmtSize(d.size)})${tag}` })
+      opts.push({ value: d.path, label: `${d.name} (${fmtBytes(d.size)})${tag}` })
     }
     if (this.config.draft_model && !this.drafts.some((d) => d.path === this.config.draft_model)) {
       opts.push({ value: this.config.draft_model, label: baseName(this.config.draft_model) })
@@ -145,25 +145,25 @@ export class ControlState {
   }
 
   scheduleSave() {
-    this.savingNote = 'บันทึก...'
+    this.savingNote = 'Saving...'
     clearTimeout(this._saveTimer)
     this._saveTimer = setTimeout(() => this.saveConfigNow(), 450)
   }
 
   async saveConfigNow(silent = false) {
-    if (!silent) this.savingNote = 'บันทึก...'
+    if (!silent) this.savingNote = 'Saving...'
     try {
       await api.saveConfig(this.config)
       if (this.config.model) {
         this.profiles = { ...this.profiles, [this.config.model]: { ...this.config } }
       }
       if (!silent) {
-        this.savingNote = 'บันทึกแล้ว'
+        this.savingNote = 'Saved'
         clearTimeout(this._noteTimer)
-        this._noteTimer = setTimeout(() => { if (this.savingNote === 'บันทึกแล้ว') this.savingNote = '' }, 1800)
+        this._noteTimer = setTimeout(() => { if (this.savingNote === 'Saved') this.savingNote = '' }, 1800)
       }
     } catch {
-      if (!silent) this.savingNote = 'บันทึกไม่สำเร็จ'
+      if (!silent) this.savingNote = 'Save failed'
     }
   }
 
@@ -201,7 +201,12 @@ export class ControlState {
     } else {
       this.config = defaultConfigForModel(m)
     }
+    this.modelChosen = true
     this.scheduleSave()
+  }
+
+  changeModel() {
+    this.modelChosen = false
   }
 
   async rescanModels() {
@@ -210,28 +215,28 @@ export class ControlState {
       this.models = r.models || []
       this.drafts = r.drafts || []
       this.modelRoots = r.model_roots || this.modelRoots
-      this.savingNote = `สแกนแล้ว · ${this.models.length} โมเดล`
+      this.savingNote = `Scanned · ${this.models.length} models`
       clearTimeout(this._noteTimer)
       this._noteTimer = setTimeout(() => { this.savingNote = '' }, 2500)
     } catch (e) {
-      this.showAlert('err', 'สแกนโมเดลไม่สำเร็จ: ' + e.message)
+      this.showAlert('err', 'Model scan failed: ' + e.message)
     }
   }
 
   // ---------------- presets ----------------
   async savePresetNamed(name) {
     const trimmed = (name || '').trim()
-    if (!trimmed) { this.showAlert('err', 'กรุณาใส่ชื่อ preset'); return false }
+    if (!trimmed) { this.showAlert('err', 'Enter a preset name.'); return false }
     this.presetsSaving = true
     try {
       const r = await api.savePreset({ name: trimmed, ...this.sampleVals() })
       this.presets = r.presets || this.presets
       this.config = { ...this.config, sampling_preset: trimmed }
       this.scheduleSave()
-      this.showAlert('ok', `บันทึก preset "${trimmed}" แล้ว`)
+      this.showAlert('ok', `Saved preset "${trimmed}".`)
       return true
     } catch (e) {
-      this.showAlert('err', 'บันทึก preset ไม่สำเร็จ: ' + e.message)
+      this.showAlert('err', 'Could not save preset: ' + e.message)
       return false
     } finally { this.presetsSaving = false }
   }
@@ -245,10 +250,10 @@ export class ControlState {
         this.config = { ...this.config, sampling_preset: '__custom__' }
         this.scheduleSave()
       }
-      this.showAlert('ok', `ลบ preset "${name}" แล้ว`)
+      this.showAlert('ok', `Deleted preset "${name}".`)
       return true
     } catch (e) {
-      this.showAlert('err', 'ลบ preset ไม่สำเร็จ: ' + e.message)
+      this.showAlert('err', 'Could not delete preset: ' + e.message)
       return false
     } finally { this.presetsSaving = false }
   }
@@ -261,10 +266,10 @@ export class ControlState {
     this.logName = 'server'
     try {
       await api.startEngine(this.config)
-      this.showAlert('warn', 'เริ่มโหลดโมเดล... ดู log ด้านล่าง')
+      this.showAlert('warn', 'Loading model... See the log below.')
       this.pollState()
     } catch (e) {
-      this.showAlert('err', 'เริ่มไม่สำเร็จ: ' + e.message)
+      this.showAlert('err', 'Failed to start: ' + e.message)
     }
   }
 
@@ -273,7 +278,7 @@ export class ControlState {
       await api.stopEngine()
       this.pollState()
     } catch (e) {
-      this.showAlert('err', 'หยุดไม่สำเร็จ: ' + e.message)
+      this.showAlert('err', 'Failed to stop: ' + e.message)
     }
   }
 
@@ -300,7 +305,7 @@ export class ControlState {
       this.changes = d
       if (d.error && !d.commits) this.changesError = d.error
     } catch (e) {
-      this.changesError = 'โหลดรายละเอียดไม่สำเร็จ: ' + e.message
+      this.changesError = 'Could not load details: ' + e.message
     } finally { this.changesLoading = false }
   }
 
@@ -314,10 +319,10 @@ export class ControlState {
     this.logName = 'update'
     try {
       await api.startUpdate()
-      this.showAlert('warn', 'กำลังอัปเดต engine — ดูความคืบหน้าในแท็บ update.log (build ~15–20 นาที)')
+      this.showAlert('warn', 'Updating engine. See progress in the update.log tab. A build takes about 15 to 20 minutes.')
       this.pollState()
     } catch (e) {
-      this.showAlert('err', 'อัปเดตไม่สำเร็จ: ' + e.message)
+      this.showAlert('err', 'Update failed: ' + e.message)
     }
   }
 
@@ -357,21 +362,23 @@ export class ControlState {
         const upd = data.update || {}
         if (this._prevUpdateRunning && !upd.running) {
           if (upd.exit_code === 0) {
-            this.showAlert('ok', 'อัปเดต llama.cpp เสร็จแล้ว! กด "โหลดใหม่" เพื่อใช้เวอร์ชันใหม่')
+            this.showAlert('ok', 'llama.cpp update finished. Press Reload to use the new version.')
             this.checkUpdate(true)
           } else if (upd.exit_code != null) {
-            this.showAlert('err', 'อัปเดตไม่สำเร็จ (exit ' + upd.exit_code + ') — ดู log แท็บ update.log')
+            this.showAlert('err', 'Update failed (exit ' + upd.exit_code + '). See update.log.')
           }
         }
-        if (upd.running) this.showAlert('warn', 'กำลังอัปเดต llama.cpp — ดูความคืบหน้าในแท็บ update.log (build ~15–20 นาที)')
+        if (upd.running) {
+          this.showAlert('warn', 'Updating llama.cpp. See progress in update.log. A build takes about 15 to 20 minutes.')
+        }
         this.update = upd
-        if (this.engine.status === 'running' && this._prevEngineStatus !== 'running' && this.alertMsg.startsWith('เริ่มโหลดโมเดล')) {
+        if (this.engine.status === 'running' && this._prevEngineStatus !== 'running' && this.alertMsg.startsWith('Loading model')) {
           this.hideAlert()
         }
         if (this.engine.status === 'stopped' && this._prevEngineStatus === 'starting') {
           const tail = (this.logs.server || '').slice(-1200)
           if (/error|out of memory|failed/i.test(tail)) {
-            this.showAlert('err', 'server หยุดระหว่างโหลด — ดู error ใน server.log')
+            this.showAlert('err', 'Server stopped while loading. Check server.log for errors.')
           }
         }
       }
@@ -413,12 +420,6 @@ export class ControlState {
       setTimeout(() => { this.copied = false }, 1500)
     } catch {}
   }
-}
-
-function fmtSize(b) {
-  if (b == null) return ''
-  const gb = b / 1073741824
-  return gb >= 1 ? gb.toFixed(2) + ' GB' : Math.round(b / 1048576) + ' MB'
 }
 
 export const app = new ControlState()

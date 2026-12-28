@@ -2,9 +2,7 @@
 Type=Application
 Version=1.0
 Name=Llama Control
-Name[th]=Llama Control
 Comment=Manage tuned llama.cpp: pick model, edit config, load, view logs, update engine
-Comment[th]=จัดการ llama.cpp: เลือกโมเดล ตั้งค่า โหลด ดู log และอัปเดต engine
 # Replace /path/to/llama.cpp-tuned with your checkout path before installing
 Exec=/path/to/llama.cpp-tuned/launch-control.sh
 Icon=/path/to/llama.cpp-tuned/assets/llama-muse.svg
@@ -15,10 +13,8 @@ Actions=Update;Stop;
 
 [Desktop Action Update]
 Name=Update llama.cpp
-Name[th]=อัปเดต llama.cpp
 Exec=konsole --hold -e /path/to/llama.cpp-tuned/update-llama.sh
 
 [Desktop Action Stop]
 Name=Stop server
-Name[th]=หยุด server
 Exec=/path/to/llama.cpp-tuned/stop-muse.sh

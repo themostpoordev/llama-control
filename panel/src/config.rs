@@ -431,8 +431,8 @@ pub fn presets_json() -> String {
 
 pub fn save_preset(name: &str, temperature: f64, top_p: f64, top_k: i64, min_p: f64, repeat_penalty: f64) -> Result<(), String> {
     let name = name.trim();
-    if name.is_empty() || name.len() > 60 { return Err("ชื่อ preset ต้องยาว 1–60 ตัวอักษร".into()); }
-    if name == "__custom__" { return Err("ชื่อ '__custom__' ใช้ไม่ได้".into()); }
+    if name.is_empty() || name.len() > 60 { return Err("Preset name must be 1-60 characters".into()); }
+    if name == "__custom__" { return Err("The name '__custom__' is reserved".into()); }
     let mut items = load_presets();
     let preset = Preset { name: name.to_string(), temperature, top_p, top_k, min_p, repeat_penalty };
     if let Some(existing) = items.iter_mut().find(|p| p.name == name) {
@@ -449,7 +449,7 @@ pub fn delete_preset(name: &str) -> Result<(), String> {
     let mut items = load_presets();
     let before = items.len();
     items.retain(|p| p.name != name);
-    if items.len() == before { return Err("ไม่พบ preset นี้".into()); }
+    if items.len() == before { return Err("Preset not found".into()); }
     write_presets(&items);
     Ok(())
 }

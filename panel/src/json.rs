@@ -201,7 +201,7 @@ pub fn esc(s: &str) -> String {
 pub fn trunc_chars(s: &str, max: usize) -> String {
     if s.chars().count() <= max { s.to_string() } else {
         let mut out: String = s.chars().take(max).collect();
-        out.push_str("\n… (ตัดข้อความ)");
+        out.push_str("\n... (truncated)");
         out
     }
 }

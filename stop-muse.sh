@@ -20,7 +20,7 @@ if pkill -f "$DIR/bin/llama-server" 2>/dev/null; then
 fi
 
 if [ "$stopped" = 1 ]; then
-  command -v notify-send >/dev/null 2>&1 && notify-send -a "llama.cpp" -i "$ICON" -t 2500 "llama.cpp" "หยุด server แล้ว" >/dev/null 2>&1 || true
+  command -v notify-send >/dev/null 2>&1 && notify-send -a "llama.cpp" -i "$ICON" -t 2500 "llama.cpp" "Server stopped" >/dev/null 2>&1 || true
 else
-  command -v notify-send >/dev/null 2>&1 && notify-send -a "llama.cpp" -i "$ICON" -t 2500 "llama.cpp" "server ไม่ได้รันอยู่" >/dev/null 2>&1 || true
+  command -v notify-send >/dev/null 2>&1 && notify-send -a "llama.cpp" -i "$ICON" -t 2500 "llama.cpp" "Server is not running" >/dev/null 2>&1 || true
 fi
