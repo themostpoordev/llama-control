@@ -139,6 +139,21 @@ The test config used context 131072, GPU layers 99, Flash Attention on, unified 
 
 Panel measurements on the same machine: starting the panel to accepting connections took about 9 ms, the first `/api/state` request took about 0.7 ms, warm state polls over one kept-alive connection averaged about 0.1 ms, and the idle panel process used about 3.3 MB RSS with the browser connected. Configs, profiles, presets, and model metadata stay in memory and refresh in the background.
 
+### App launch and response
+
+These numbers compare the Llama Control panel with LM Studio 0.4.32 on the same machine. Both were warm starts after one warm-up launch. Llama Control's UI ran in Chrome; LM Studio ran as its standalone Electron app.
+
+| Measurement | Llama Control | LM Studio 0.4.32 |
+|---|---:|---:|
+| Backend HTTP ready after launch | 13–15 ms | not measured separately |
+| UI process reachable (DevTools) | 0.27–0.28 s | 2.24–2.30 s |
+| Main UI rendered and usable | 0.30–0.32 s | 3.05–3.14 s |
+| Control API response from the UI | 1.2–2.1 ms (`/api/state`) | not measured |
+| Click to first DOM update | 14–17 ms | not measured |
+| Click model card to config tabs | 126–133 ms | not measured |
+
+The idle panel service used about 3.3 MB RSS while the UI ran in Chrome. LM Studio's process tree used about 1.2 GB summed RSS after it settled; that sum counts shared pages more than once, so it is a rough figure. LM Studio was removed from the machine after the test.
+
 ## Credits
 
 Built on top of [llama.cpp](https://github.com/ggml-org/llama.cpp). Icons come from [Lucide](https://lucide.dev).

@@ -139,6 +139,21 @@ UI ของ panel อยู่ที่ `http://127.0.0.1:8090` หลังโ
 
 ค่าที่วัดของ panel บนเครื่องเดียวกัน: ตั้งแต่เริ่มโปรแกรมจนรับ connection ได้ประมาณ 9 ms, คำขอ `/api/state` ครั้งแรกประมาณ 0.7 ms, หลังอุ่นเครื่องคำขอ `/api/state` บน connection เดิมเฉลี่ยประมาณ 0.1 ms และตอน idle panel ใช้ RAM ประมาณ 3.3 MB RSS ขณะเปิดหน้าเว็บไว้ config, profile, preset และ metadata ของโมเดลเก็บในหน่วยความจำและอัปเดตอยู่เบื้องหลัง
 
+### เปิดแอปและความเร็วตอบสนอง
+
+ค่าชุดนี้เทียบ Llama Control กับ LM Studio 0.4.32 บนเครื่องเดียวกัน โดยเป็น warm start หลังอุ่นเครื่องหนึ่งรอบ หน้า UI ของ Llama Control รันใน Chrome ส่วน LM Studio รันเป็น Electron app
+
+| รายการวัด | Llama Control | LM Studio 0.4.32 |
+|---|---:|---:|
+| backend พร้อมรับ HTTP หลังเริ่มโปรแกรม | 13–15 ms | ไม่ได้วัดแยก |
+| UI process ติดต่อได้ทาง DevTools | 0.27–0.28 s | 2.24–2.30 s |
+| หน้า UI หลักพร้อมใช้งาน | 0.30–0.32 s | 3.05–3.14 s |
+| ตอบสนอง API จากหน้า UI | 1.2–2.1 ms (`/api/state`) | ไม่ได้วัด |
+| คลิกถึง DOM เปลี่ยนครั้งแรก | 14–17 ms | ไม่ได้วัด |
+| คลิกการ์ดโมเดลถึงหน้ากำหนดค่า | 126–133 ms | ไม่ได้วัด |
+
+ตอน idle panel service ใช้ RAM ประมาณ 3.3 MB RSS ขณะที่ UI รันใน Chrome ส่วน process tree ของ LM Studio ใช้ summed RSS ประมาณ 1.2 GB หลังนิ่งแล้ว ตัวเลขนี้คิดหน้า shared ซ้ำหลายรอบจึงเป็นค่าประมาณ และได้ลบ LM Studio ออกจากเครื่องหลังทดสอบ
+
 ## เครดิต
 
 สร้างบน [llama.cpp](https://github.com/ggml-org/llama.cpp) ไอคอนมาจาก [Lucide](https://lucide.dev)
