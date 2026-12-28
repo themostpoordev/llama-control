@@ -1,163 +1,138 @@
 # Llama Control
 
-A small local control panel for [llama.cpp](https://github.com/ggml-org/llama.cpp): pick a GGUF model, tune load/sampling options, run it, watch the logs, and check engine updates — without keeping a separate heavyweight app runtime around.
+A local web panel for running llama.cpp on one machine. It lists the GGUF models on disk, keeps settings separate for each model, stores sampling presets, starts and stops llama-server, shows logs, and checks for engine updates.
 
-**English** · [ไทย](./README-TH.md)
+The backend is a single Rust binary using only the standard library. The frontend is written in Svelte and compiled into one HTML file that is embedded into that binary. Python and Node are only needed once, when building the frontend.
+
+English | [ไทย](./README-TH.md)
 
 ![Llama Control UI](docs/screenshot.png)
 
-> Screenshot from the real UI, captured on the test machine (RTX 3060 12 GB, i5-12400F, Linux).
+## Features
 
-## What it does
+- Scans model folders for GGUF files, reads architecture and context length from the file header, groups split shards, and handles models with or without mmproj files.
+- Finds draft models in the model folders and suggests one when the names match.
+- Remembers load settings for each model, such as context length, GPU layers, KV cache type, MoE options, and draft options.
+- Manages sampling presets for temperature, top-p, top-k, min-p, and repeat penalty.
+- Shows live logs for llama-server and for engine updates.
+- Checks the installed engine commit against llama.cpp master. The update dialog lists commits, changed files, and patches from GitHub. Pressing update runs `update-llama.sh` inside the panel.
+- Watches the browser connection. Closing the UI stops llama-server and the panel after about 12 seconds. Minimizing the window keeps everything running. An update already in progress is allowed to finish first.
+- Includes a desktop launcher that opens the UI in a Chrome app window.
 
-- **Model library** — scans a models directory recursively for `.gguf` files, reads basic GGUF metadata (`general.architecture`, `general.name`, context length), groups split shards (`*-00001-of-0000N.gguf`), detects `mmproj` files or marks a model as text-only, and discovers draft models.
-- **Per-model load configs** — remembers the load configuration for each model separately (context, GPU layers, KV cache types, MoE options, draft settings, etc.) in `panel/profiles.json`.
-- **Sampling presets** — create, update, and delete presets for temperature / top-p / top-k / min-p / repeat penalty, similar to LM Studio presets. Stored in `panel/presets.json`.
-- **Detailed settings** — common options on top, less common ones in collapsible "advanced" sections:
-  - Engine/GPU: `--gpu-layers`, `--ctx-size`, Flash Attention, KV unified, KV cache K/V types, threads, batch/ubatch, parallel slots, image tokens
-  - Advanced GPU/memory: `--threads-batch`, `--load-mode`, `--act-type`, log verbosity, KV offload, SWA full, op offload, and MoE options (`--cpu-moe`, `--n-cpu-moe`, `--n-cpu-ffn`, `--moe-cache-mib`, `--moe-cache-cpu-share`)
-  - Draft: draft model selector (any GGUF can be chosen; dedicated draft files are listed first and suggested by name match), ngl, n-max, sampling, p-min, n-min, n-ubatch, p-split
-  - Sampling: reasoning effort/budget/preserve, core samplers, seed, penalties, typical-p, top-n-sigma, DRY, XTC, Mirostat, dynamic temperature, adaptive-p, ignore EOS, backend sampling
-  - Advanced: extra args passed to `llama-server`, RoPE/YaRN fields
-- **Live logs** — tails `server.log` and `update.log` with auto-scroll, copy, and clear.
-- **Update check + changelog** — compares the installed engine commit with `ggml-org/llama.cpp` `master`; opening the update dialog shows commits, changed files, line counts, expandable patches, and a GitHub link. Updating runs `update-llama.sh` and streams its output into the UI.
-- **Lifecycle** — the UI holds an SSE connection to the panel. If the window is closed, the panel stops `llama-server` and exits after ~12s (minimized windows keep it alive; it waits for an update to finish before exiting).
-- **Desktop launcher** — a `.desktop` icon opens the panel in a Chrome app-mode window.
+## Code layout
 
-## Stack
-
-| Layer | What is used |
-|---|---|
-| Backend | Rust, standard library only (no crates, no Python/Node runtime) — `panel/src/*.rs` |
-| Frontend | Svelte 5 (runes) + Vite 8 + Tailwind CSS v4 + `@lucide/svelte`, compiled to one ~157 KB HTML file embedded in the Rust binary |
-| Engine | llama.cpp built locally via `update-llama.sh` (CUDA, static `llama-server`) |
-| Runtime deps | Only the compiled `llama-panel` binary, `llama-server`, and CUDA runtime libraries under `runtime/` |
-
-Backend modules:
+The Rust backend lives in `panel/src`:
 
 ```
-panel/src/
-  main.rs     entrypoint
-  paths.rs    paths/constants (LLAMA_PANEL_PORT, LLAMA_MODEL_DIRS)
-  json.rs     minimal JSON parser + escaping (+ tests)
-  config.rs   config model, per-model profiles, sampling presets (+ tests)
-  models.rs   GGUF discovery, metadata reader, split shards, mmproj, drafts
-  engine.rs   llama-server lifecycle, command builder, hardware info (+ tests)
-  update.rs   update check, GitHub compare changelog, update process
-  logs.rs     log tailing + ANSI cleanup
-  web.rs      HTTP API, SSE heartbeat, idle watchdog
+main.rs     entry point
+paths.rs    path helpers and constants
+json.rs     small JSON parser and string escaping
+config.rs   config struct, model profiles, sampling presets
+models.rs   GGUF scanning, metadata, split shards, mmproj, drafts
+engine.rs   llama-server process handling, command builder, hardware info
+update.rs   update check, GitHub compare changelog, update process
+logs.rs     log tailing and ANSI cleanup
+web.rs      HTTP routes, SSE heartbeat, idle watchdog
 ```
 
-Frontend source lives in `panel/ui/src/` (`lib/` for API/config/format/state and `components/` for the UI pieces).
+The frontend lives in `panel/ui/src`. Shared helpers are in `lib`, and screens are split into components under `components`.
 
-## Tested environment
+## Requirements
 
-- Linux x86_64 (CachyOS), NVIDIA driver 580.196.11
-- NVIDIA GeForce RTX 3060 12 GB, Intel Core i5-12400F, 16 GB RAM
-- The update script builds with `CMAKE_CUDA_ARCHITECTURES=86-real`. For a different GPU, change that flag in `update-llama.sh`.
+- Linux x86_64. It was tested on CachyOS with NVIDIA driver 580.196.11.
+- An NVIDIA GPU. `update-llama.sh` builds for compute capability 8.6, so change `CMAKE_CUDA_ARCHITECTURES` in that script when using a different card.
+- `git`, `curl`, `bsdtar`, `ninja`, `g++`, `rustc`, `node`, and `npm`.
+- Internet access for the first engine build and for update checks. The build downloads CUDA and CCCL packages, a portable CMake, and llama.cpp source.
+- Chrome or Chromium for the app window. `xdg-open` is used when neither is found.
 
-## Requirements (to build from source)
+## Folder layout
 
-This repository contains source and scripts only — it does **not** include model weights, engine binaries, or CUDA libraries.
-
-- Linux x86_64
-- `git`, `curl`, `bsdtar`, `ninja`, `g++`, `rustc` (Rust stable; std-only build), `node` + `npm` (build the UI)
-- NVIDIA GPU + CUDA driver (the engine build script downloads CUDA 13.5.1 and CUDA runtime libraries)
-- Internet access for `update-llama.sh` (downloads Arch CUDA/CCCL packages and a portable CMake, clones `llama.cpp` master) and for the update check / changelog
-- `google-chrome` / `chromium` if you want the Chrome app-mode desktop window (otherwise `xdg-open` is used)
-
-Expected folder layout (the panel looks for `../models` by default, or set `LLAMA_MODEL_DIRS`):
+By default the panel looks for models in a sibling `models` folder. You can add more folders with the `LLAMA_MODEL_DIRS` environment variable.
 
 ```
 LLM_Ai/
-  models/                 # your GGUF models (with optional mmproj files)
-  llama.cpp-tuned/        # this repository
-  llama.cpp-tuned/models/ # optional dedicated draft models (e.g. DFlash)
+  models/
+  llama.cpp-tuned/
+  llama.cpp-tuned/models/
 ```
+
+Models can sit in any subfolder under `models`. Dedicated draft models can live in `llama.cpp-tuned/models`.
 
 ## Build
 
 ```bash
-# 1) Build the llama.cpp engine + CUDA runtime libs into bin/ and runtime/
 ./update-llama.sh
 
-# 2) Build the frontend (single-file HTML in panel/ui/dist/)
 cd panel/ui
 npm install
 npm run build
 cd ../..
 
-# 3) Build the Rust control panel (embeds the built UI)
 cd panel
 rustc -O -C strip=symbols -C codegen-units=1 -o ../bin/llama-panel src/main.rs
 cd ..
 
-# Optional unit tests (JSON parser, config, RAM formula, command builder)
-cd panel && rustc --test src/main.rs -o /tmp/panel_tests && /tmp/panel_tests && cd ..
+# optional unit tests
+cd panel
+rustc --test src/main.rs -o /tmp/panel_tests
+/tmp/panel_tests
+cd ..
 ```
 
-`update-llama.sh` currently pins:
-- `cuda-13.5.1-1-x86_64.pkg.tar.zst` and `cccl-3.6.1-1-any.pkg.tar.zst` from `geo.mirror.pkgbuild.com` (Arch Linux packages, extracted to a temp dir — no root install)
-- CMake 4.5.2 portable
-- latest `llama.cpp` `master` by shallow clone
+`update-llama.sh` currently pins `cuda-13.5.1-1-x86_64.pkg.tar.zst` and `cccl-3.6.1-1-any.pkg.tar.zst` from `geo.mirror.pkgbuild.com`, CMake 4.5.2, and the latest llama.cpp master. The packages are unpacked into a temporary folder, so nothing is installed system wide. If upstream changes package names or CMake flags, edit the constants at the top of the script. The script stops a running llama-server before replacing binaries.
 
-If those package URLs or llama.cpp CMake options change, update the constants/flags at the top of `update-llama.sh`. The engine build stops a running `llama-server` before replacing binaries.
+This repository does not include engine binaries, CUDA libraries, or model files.
 
 ## Run
 
 ```bash
-./launch-control.sh        # starts the panel (port 8090) and opens Chrome app window
-LLAMA_NO_OPEN=1 ./launch-control.sh   # start the panel only
-./launch-control.sh        # with LLAMA_NO_OPEN unset opens the window; existing panel is reused
+./launch-control.sh
+LLAMA_NO_OPEN=1 ./launch-control.sh
+./stop-muse.sh
+fish run-muse.fish
 ```
 
-- Panel UI: `http://127.0.0.1:8090`
-- Built-in llama.cpp chat UI (after loading a model): `http://127.0.0.1:8080`
-- Stop the engine manually: `./stop-muse.sh`
-- Standalone engine + built-in UI: `fish run-muse.fish` (script has a Muse-specific model path at the top; edit for other models)
+`launch-control.sh` starts the panel on port 8090 and opens a Chrome app window. With `LLAMA_NO_OPEN=1` it only starts the panel. `stop-muse.sh` stops llama-server. `run-muse.fish` starts the engine and the built-in chat UI on port 8080 without the panel; edit the model paths at the top of that script if you use other models.
 
-To put the icon on the desktop, copy `llama-muse.desktop` to your desktop/application menu and replace the `/path/to/llama.cpp-tuned` placeholders with your checkout path.
+The panel UI is at `http://127.0.0.1:8090`. Once a model is loaded, the built-in chat UI is at `http://127.0.0.1:8080`.
 
-Local runtime files (all gitignored): `panel/config.json`, `panel/profiles.json`, `panel/presets.json`, `logs/`, `bin/`, `runtime/`, `models/`.
+`llama-muse.desktop` is a template. Replace `/path/to/llama.cpp-tuned` with your checkout path before copying it to the desktop or application menu.
 
-## Configuration files
+## Saved files
 
-| File | Purpose |
+| File | Contents |
 |---|---|
-| `panel/config.json` | active load config (auto-saved) |
-| `panel/profiles.json` | saved load config per model path |
+| `panel/config.json` | current load config |
+| `panel/profiles.json` | saved load config for each model |
 | `panel/presets.json` | sampling presets |
 | `logs/server.log` | latest llama-server output |
-| `logs/update.log` | latest `update-llama.sh` output |
+| `logs/update.log` | latest update script output |
 | `logs/panel.log` | panel startup output |
 
-Presets and profiles are plain JSON; delete them to reset.
+These files are ignored by git. Delete them to reset the panel.
 
-## Notes & limitations
+## Limitations
 
-- Models must be GGUF (that is what `llama-server` loads; safetensors is not supported directly).
-- The panel is Linux-specific: it reads `/proc/meminfo`, calls `nvidia-smi`, and uses Chrome/xdg-open for the app window.
-- Hardware display: VRAM and temperature are refreshed every 4 seconds from `nvidia-smi`; RAM is computed from `/proc/meminfo` (`used = total − free − buffers − cache − reclaimable`) and shown as used/total, matching desktop system monitors.
-- The update checker uses `git ls-remote` and the unauthenticated GitHub compare API for the changelog (subject to GitHub rate limits).
-- The UI text is Thai.
+- llama.cpp only loads GGUF files. Safetensors is not supported directly.
+- The panel only runs on Linux. It reads `/proc/meminfo`, calls `nvidia-smi`, and uses Chrome or `xdg-open`.
+- GPU values refresh every four seconds. RAM is shown as used over total, calculated from `/proc/meminfo` as total minus free, buffers, cache, and reclaimable memory.
+- The update check uses `git ls-remote`. The changelog uses the unauthenticated GitHub compare API and can hit rate limits.
+- The interface text is in Thai.
 - There is no license file in this repository yet.
 
-## Measured result (single machine, not a general benchmark)
+## Measured on this machine
 
-Same prompt and seed, 256 generated tokens, 3 runs, on the RTX 3060 / i5-12400F test machine:
+These numbers came from one prompt and seed, 256 generated tokens, three runs on the RTX 3060 and i5-12400F test machine:
 
-| Engine build | Generation (median) | Prompt eval (first run) |
+| Engine | Generation | Prompt eval |
 |---|---:|---:|
-| LM Studio bundled llama.cpp b13632 (CUDA 12.8, AVX2 generic) | 30.36 tok/s | 214.9 tok/s |
-| Local tuned build (llama.cpp 7635c1f, CUDA 13.5.1, `sm_86-real`, `-march=native`) | 30.90 tok/s | 297.4 tok/s |
+| LM Studio bundled llama.cpp b13632 | 30.36 tok/s | 214.9 tok/s |
+| Local build from llama.cpp 7635c1f | 30.90 tok/s | 297.4 tok/s |
 
-These numbers were measured on the `7635c1f` build; the engine has since been updated to `6a1e889` and was not re-benchmarked. Decode is memory-bandwidth-bound, so the generation difference is small; prompt evaluation improved more.
+The local build used CUDA 13.5.1, `sm_86-real`, and `-march=native`. These runs happened on the `7635c1f` build. The engine is now on `6a1e889` and has not been measured again. Decode speed is limited by memory bandwidth, so generation speed changed little. Prompt evaluation improved more.
 
-## Built-in llama.cpp benchmark context
+The test config used context 131072, GPU layers 99, Flash Attention on, unified KV, f16 KV cache, 8 threads, batch 256 and ubatch 128, one slot, reasoning effort `xhigh`, temperature 0.7, top-k 40, top-p 0.95, min-p 0, repeat penalty 1.05, and draft-dflash with `DFlash2-Muse-Glimmer-1.5-30B-LowVRAM-L3.gguf` at n-max 4.
 
-- Config used for the benchmark: context 131072, GPU layers 99, Flash Attention on, KV unified, KV cache f16, threads 8, batch 256 / ubatch 128, single parallel slot, reasoning effort `xhigh`, temperature 0.7, top-k 40, top-p 0.95, min-p 0, repeat penalty 1.05, draft-dflash with `DFlash2-Muse-Glimmer-1.5-30B-LowVRAM-L3.gguf` (n-max 4, probabilistic, p-min 0).
-- Draft acceptance in the test logs was roughly 0.47–0.49 depending on prompt.
+## Credits
 
-## Acknowledgements
-
-Built on top of [llama.cpp](https://github.com/ggml-org/llama.cpp). UI icons from [Lucide](https://lucide.dev).
+Built on top of [llama.cpp](https://github.com/ggml-org/llama.cpp). Icons come from [Lucide](https://lucide.dev).

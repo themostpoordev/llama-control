@@ -1,132 +1,138 @@
 # Llama Control
 
-แผงควบคุม llama.cpp ขนาดเล็กสำหรับรันบนเครื่องตัวเอง: เลือกโมเดล GGUF, ตั้งค่าโหลด/แซมปลิง, กดรัน, ดู log สด ๆ และเช็ก/อัปเดต engine
+แผงควบคุม llama.cpp แบบเว็บที่รันอยู่ในเครื่องคนเดียว เอาไว้ดูรายการโมเดล GGUF บันทึกค่าตั้งแยกแต่ละโมเดล เก็บ sampling preset สั่งรันและหยุด llama-server ดู log และเช็กอัปเดต engine
 
-[English](./README.md) · **ไทย**
+ตัว backend เป็น Rust binary ไฟล์เดียว ไม่ใช้ crate ภายนอก ตัวหน้าเว็บเขียนด้วย Svelte แล้ว build รวมเป็น HTML ไฟล์เดียวฝังเข้าไปใน binary นั้น Python กับ Node ใช้แค่ตอน build หน้าเว็บครั้งแรก
+
+[English](./README.md) | ไทย
 
 ![หน้าตา Llama Control](docs/screenshot.png)
 
-> ภาพหน้าจอจริงจาก UI ที่รันบนเครื่องทดสอบ (RTX 3060 12GB, i5-12400F, Linux)
+## ทำอะไรได้บ้าง
 
-## ทำอะไรได้
+- สแกนหาไฟล์ GGUF ในโฟลเดอร์โมเดล อ่าน architecture กับ context length จากหัวไฟล์ รวมไฟล์ split shard และรองรับโมเดลที่มีหรือไม่มี mmproj
+- หา draft model จากโฟลเดอร์โมเดล และแนะนำตัวที่ชื่อตรงกัน
+- จำค่าตั้งของแต่ละโมเดลแยกกัน เช่น context, GPU layers, KV cache, ค่า MoE และค่าตั้ง draft
+- สร้าง แก้ไข และลบ sampling preset สำหรับ temperature, top-p, top-k, min-p และ repeat penalty
+- ดู log ของ llama-server และ log ของการอัปเดตแบบสด
+- เทียบ commit ของ engine ที่ติดตั้งอยู่กับ master ของ llama.cpp แล้วเปิดหน้าต่างรายละเอียดที่แสดง commit, ไฟล์ที่เปลี่ยน และ patch จาก GitHub กดอัปเดตแล้วจะรัน `update-llama.sh` ในแผงนี้เลย
+- คอยดูการเชื่อมต่อจากหน้าเว็บ ปิดหน้าต่างแล้ว llama-server กับ panel จะหยุดเองในประมาณ 12 วินาที ถ้าย่อหน้าต่างไว้จะยังรันต่อ ถ้ากำลังอัปเดตอยู่จะรอให้เสร็จก่อน
+- มีไฟล์ launcher สำหรับหน้าเดสก์ท็อป เปิด UI ในหน้าต่าง Chrome
 
-- **คลังโมเดล** — สแกนโฟลเดอร์ `.gguf` แบบ recursive, อ่าน metadata เบื้องต้นจาก GGUF (`arch`, `name`, context length), รวมไฟล์ split shard (`*-00001-of-0000N.gguf`), ตรวจ `mmproj` หรือแสดงเป็น text-only, ค้นหา draft model และแนะนำ draft ตามชื่อโมเดล
-- **บันทึก config แยกต่อโมเดล** — จำค่าโหลดของแต่ละโมเดล (`panel/profiles.json`)
-- **Sampling presets** — สร้าง / อัปเดต / ลบ preset ของ temperature, top-p, top-k, min-p, repeat penalty (`panel/presets.json`)
-- **ตั้งค่าละเอียด** — ตัวเลือกหลักอยู่ด้านบน ส่วนที่ละเอียดซ่อนใน `ขั้นสูง`: Engine/GPU, MoE (`--n-cpu-moe`, `--cpu-moe`, `--n-cpu-ffn`, `--moe-cache-mib`, `--moe-cache-cpu-share`), load mode, RoPE/YaRN, draft n-min/n-ubatch/p-split, DRY, XTC, Mirostat, DynTemp, adaptive-p, seed/penalties, log verbosity, extra args
-- **Log สด** — `server.log` / `update.log` (auto-scroll, คัดลอก, ล้าง)
-- **เช็กอัปเดต + changelog** — เทียบ commit ที่ติดตั้งกับ `ggml-org/llama.cpp` master; modal แสดง commits, ไฟล์ที่เปลี่ยน, +/− บรรทัด, patch แบบกดดู และลิงก์ GitHub; กดอัปเดตจะรัน `update-llama.sh` และโชว์ log
-- **จัดการ process** — UI ต่อ SSE heartbeat; ปิดหน้าต่างแล้ว panel จะหยุด `llama-server` และ exit เองภายใน ~12 วินาที (minimize ไม่ exit; ระหว่างอัปเดตจะรอจบก่อน)
-- **ไอคอนหน้าจอ** — เปิด panel ในหน้าต่าง Chrome app-mode
+## โครงสร้างโค้ด
 
-## Stack
-
-| ชั้น | เทคโนโลยี |
-|---|---|
-| Backend | Rust std-only (ไม่มี crate, ไม่มี Python/Node runtime) — `panel/src/*.rs` |
-| Frontend | Svelte 5 (runes) + Vite 8 + Tailwind CSS v4 + `@lucide/svelte` → single-file HTML ~157KB ฝังใน Rust binary |
-| Engine | llama.cpp ที่ build เองผ่าน `update-llama.sh` (CUDA, static `llama-server`) |
-| Runtime | `bin/llama-panel`, `bin/llama-server`, CUDA runtime libs ใน `runtime/` |
-
-โครงสร้าง backend:
+Backend Rust อยู่ใน `panel/src`
 
 ```
-panel/src/
-  main.rs     entrypoint
-  paths.rs    paths/constants (LLAMA_PANEL_PORT, LLAMA_MODEL_DIRS)
-  json.rs     JSON parser ขนาดเล็ก + escaping (+ tests)
-  config.rs   config, per-model profiles, sampling presets (+ tests)
-  models.rs   ค้นหา GGUF, อ่าน metadata, split shards, mmproj, drafts
-  engine.rs   จัดการ process llama-server, สร้าง command, hardware info (+ tests)
-  update.rs   check update, GitHub compare changelog, update process
-  logs.rs     อ่าน log tail + ล้าง ANSI
-  web.rs      HTTP API, SSE heartbeat, idle watchdog
+main.rs     จุดเริ่มโปรแกรม
+paths.rs    path และค่าคงที่
+json.rs     JSON parser เล็ก ๆ และการ escape string
+config.rs   โครงสร้าง config, profile ต่อโมเดล, sampling preset
+models.rs   สแกน GGUF, อ่าน metadata, split shard, mmproj, draft
+engine.rs   จัดการ process llama-server, สร้าง command, ข้อมูลฮาร์ดแวร์
+update.rs   เช็กอัปเดต, GitHub changelog, ตัวรัน update
+logs.rs     อ่านท้าย log และล้าง ANSI
+web.rs      HTTP route, SSE heartbeat, ตัวปิดเมื่อไม่มีคนใช้
 ```
 
-Frontend source: `panel/ui/src/` (`lib/` และ `components/`)
+Frontend อยู่ใน `panel/ui/src` โดย helper อยู่ที่ `lib` และหน้าจอแยกเป็น component อยู่ที่ `components`
 
-## สภาพแวดล้อมที่ทดสอบ
+## สิ่งที่ต้องมี
 
-- Linux x86_64 (CachyOS), NVIDIA driver 580.196.11
-- RTX 3060 12GB, Intel Core i5-12400F, RAM 16GB
-- `update-llama.sh` build ด้วย `CMAKE_CUDA_ARCHITECTURES=86-real` — ถ้าใช้การ์ดอื่นให้แก้ flag นี้
+- Linux x86_64 ทดสอบบน CachyOS กับ NVIDIA driver 580.196.11
+- การ์ด NVIDIA `update-llama.sh` build สำหรับ compute capability 8.6 ถ้าใช้การ์ดรุ่นอื่นให้แก้ `CMAKE_CUDA_ARCHITECTURES` ใน script
+- `git`, `curl`, `bsdtar`, `ninja`, `g++`, `rustc`, `node`, `npm`
+- อินเทอร์เน็ตตอน build engine ครั้งแรกและตอนเช็กอัปเดต ตัว build จะโหลด CUDA, CCCL, CMake และ source ของ llama.cpp
+- Chrome หรือ Chromium สำหรับหน้าต่างแอป ถ้าไม่มีจะใช้ `xdg-open`
 
-## สิ่งที่ต้องมี (build จาก source)
+## โครงสร้างโฟลเดอร์
 
-repo นี้มีเฉพาะ source และ script — **ไม่มี** โมเดล, binary engine หรือ CUDA libs
-
-- Linux x86_64, `git`, `curl`, `bsdtar`, `ninja`, `g++`, `rustc`, `node` + `npm`
-- NVIDIA GPU + CUDA driver
-- อินเทอร์เน็ตสำหรับ `update-llama.sh` (โหลด CUDA/CCCL/CMake/llama.cpp) และการเช็กอัปเดต/GitHub changelog
-- Chrome/Chromium ถ้าต้องการหน้าต่าง app-mode (ไม่งั้นใช้ `xdg-open`)
-
-โครงสร้างโฟลเดอร์ที่คาดไว้:
+ค่าเริ่มต้น panel จะมองหาโมเดลในโฟลเดอร์ `models` ที่อยู่ข้างกัน ถ้าอยากเพิ่มโฟลเดอร์อื่นตั้ง `LLAMA_MODEL_DIRS`
 
 ```
 LLM_Ai/
-  models/                 # GGUF models (มี/ไม่มี mmproj ก็ได้)
-  llama.cpp-tuned/        # repo นี้
-  llama.cpp-tuned/models/ # draft model เฉพาะ (เช่น DFlash)
+  models/
+  llama.cpp-tuned/
+  llama.cpp-tuned/models/
 ```
+
+โมเดลวางไว้ในโฟลเดอร์ย่อยอะไรก็ได้ใต้ `models` ส่วน draft model แยกวางไว้ที่ `llama.cpp-tuned/models` ได้
 
 ## Build
 
 ```bash
-# 1) Engine + runtime libs → bin/ และ runtime/
 ./update-llama.sh
 
-# 2) Frontend → panel/ui/dist/index.html
-cd panel/ui && npm install && npm run build && cd ../..
+cd panel/ui
+npm install
+npm run build
+cd ../..
 
-# 3) Rust panel (ฝัง UI)
-cd panel && rustc -O -C strip=symbols -C codegen-units=1 -o ../bin/llama-panel src/main.rs && cd ..
+cd panel
+rustc -O -C strip=symbols -C codegen-units=1 -o ../bin/llama-panel src/main.rs
+cd ..
 
-# Unit tests
-cd panel && rustc --test src/main.rs -o /tmp/panel_tests && /tmp/panel_tests && cd ..
+# unit test ถ้าต้องการรัน
+cd panel
+rustc --test src/main.rs -o /tmp/panel_tests
+/tmp/panel_tests
+cd ..
 ```
 
-`update-llama.sh` ตอนนี้ pin:
-- `cuda-13.5.1-1-x86_64.pkg.tar.zst` + `cccl-3.6.1-1-any.pkg.tar.zst` จาก `geo.mirror.pkgbuild.com` (แตกใน temp ไม่ลงทั้งระบบ)
-- CMake 4.5.2 portable
-- `llama.cpp` master ล่าสุด (shallow clone)
+`update-llama.sh` ตอนนี้ pin `cuda-13.5.1-1-x86_64.pkg.tar.zst` กับ `cccl-3.6.1-1-any.pkg.tar.zst` จาก `geo.mirror.pkgbuild.com`, CMake 4.5.2 และ llama.cpp master ล่าสุด ไฟล์ package จะถูกแตกไว้ในโฟลเดอร์ชั่วคราว ไม่ลงทั้งระบบ ถ้า upstream เปลี่ยนชื่อ package หรือ CMake flag ให้แก้ค่าที่ต้น script ก่อน build script จะหยุด llama-server ที่รันอยู่ก่อนแทนไฟล์
 
-ถ้า package URL หรือ CMake option ของ upstream เปลี่ยน ให้แก้ใน `update-llama.sh` — script จะหยุด `llama-server` ที่รันอยู่ก่อนติดตั้งไฟล์ใหม่
+repo นี้ไม่มี binary ของ engine, CUDA library หรือไฟล์โมเดล
 
 ## วิธีรัน
 
 ```bash
-./launch-control.sh                    # เปิด panel :8090 + หน้าต่าง Chrome
-LLAMA_NO_OPEN=1 ./launch-control.sh    # เปิด panel อย่างเดียว
-./stop-muse.sh                         # หยุด llama-server
-fish run-muse.fish                     # รัน engine + built-in UI :8080 (แก้ model path ในสคริปต์ถ้าใช้โมเดลอื่น)
+./launch-control.sh
+LLAMA_NO_OPEN=1 ./launch-control.sh
+./stop-muse.sh
+fish run-muse.fish
 ```
 
-- Panel UI: `http://127.0.0.1:8090`
-- Built-in chat UI: `http://127.0.0.1:8080` (หลังโหลดโมเดล)
-- `llama-muse.desktop` ใน repo เป็น template — เปลี่ยน `/path/to/llama.cpp-tuned` เป็น path จริงก่อนคัดลอกไปหน้าจอ/app menu
+`launch-control.sh` เปิด panel ที่ port 8090 แล้วเปิดหน้าต่าง Chrome ถ้าใส่ `LLAMA_NO_OPEN=1` จะเปิดแค่ panel `stop-muse.sh` ใช้หยุด llama-server ส่วน `run-muse.fish` รัน engine กับ chat UI ในตัวที่ port 8080 โดยไม่ใช้ panel ถ้าใช้โมเดลอื่นให้แก้ path ใน script
 
-ไฟล์ runtime ในเครื่อง (gitignored): `panel/config.json`, `panel/profiles.json`, `panel/presets.json`, `logs/`, `bin/`, `runtime/`, `models/`
+UI ของ panel อยู่ที่ `http://127.0.0.1:8090` หลังโหลดโมเดลแล้ว chat UI จะอยู่ที่ `http://127.0.0.1:8080`
 
-## ข้อจำกัด (ตรงไปตรงมา)
+`llama-muse.desktop` เป็นไฟล์ตัวอย่าง เปลี่ยน `/path/to/llama.cpp-tuned` เป็น path จริงก่อนคัดลอกไปหน้าเดสก์ท็อปหรือ app menu
 
-- โมเดลต้องเป็น GGUF (รองรับ safetensors ไม่ได้โดยตรง)
-- เฉพาะ Linux: อ่าน `/proc/meminfo`, เรียก `nvidia-smi`, ใช้ `/proc` และ Chrome/xdg-open
-- VRAM/อุณหภูมิอัปเดตทุก ~4 วิจาก `nvidia-smi`; RAM คำนวณ `total − free − buffers − cache − reclaimable` แสดงแบบ used/total ให้ตรงกับ System Monitor
-- ตัวเช็กอัปเดตใช้ `git ls-remote`; changelog ใช้ GitHub compare API แบบไม่ login (มี rate limit)
+## ไฟล์ที่บันทึกไว้
+
+| ไฟล์ | เก็บอะไร |
+|---|---|
+| `panel/config.json` | ค่าโหลดปัจจุบัน |
+| `panel/profiles.json` | ค่าโหลดของแต่ละโมเดล |
+| `panel/presets.json` | sampling preset |
+| `logs/server.log` | log ล่าสุดของ llama-server |
+| `logs/update.log` | log ล่าสุดของ update script |
+| `logs/panel.log` | log ตอนเริ่ม panel |
+
+ไฟล์พวกนี้อยู่ใน `.gitignore` ลบออกได้ถ้าอยากเริ่มใหม่
+
+## ข้อจำกัด
+
+- llama.cpp โหลดได้เฉพาะ GGUF ไม่รองรับ safetensors โดยตรง
+- panel รันบน Linux อย่างเดียว เพราะอ่าน `/proc/meminfo`, เรียก `nvidia-smi` และใช้ Chrome หรือ `xdg-open`
+- ค่าของ GPU อัปเดตทุก 4 วินาที ค่า RAM แสดงเป็น used/total คำนวณจาก `/proc/meminfo` เป็น total ลบด้วย free, buffers, cache และ reclaimable
+- ตัวเช็กอัปเดตใช้ `git ls-remote` ส่วน changelog ใช้ GitHub compare API แบบไม่ login จึงติด rate limit ได้
 - ข้อความใน UI เป็นภาษาไทย
-- ยังไม่มีไฟล์ license ใน repo
+- repo นี้ยังไม่มีไฟล์ license
 
-## ผลวัด (เฉพาะเครื่องนี้ ไม่ใช่ benchmark กลาง)
+## ค่าที่วัดบนเครื่องนี้
 
-prompt + seed เดียวกัน, 256 tokens, 3 รอบ บนเครื่องทดสอบ RTX 3060 / i5-12400F:
+วัดจาก prompt กับ seed ชุดเดียว สร้าง 256 tokens 3 รอบ บนเครื่อง RTX 3060 กับ i5-12400F:
 
-| Engine | Gen (median) | Prompt eval (รอบแรก) |
+| Engine | Generation | Prompt eval |
 |---|---:|---:|
-| LM Studio bundled llama.cpp b13632 (CUDA 12.8 AVX2 generic) | 30.36 tok/s | 214.9 tok/s |
-| Local build (llama.cpp 7635c1f, CUDA 13.5.1, `sm_86-real`, `-march=native`) | 30.90 tok/s | 297.4 tok/s |
+| LM Studio bundled llama.cpp b13632 | 30.36 tok/s | 214.9 tok/s |
+| Local build จาก llama.cpp 7635c1f | 30.90 tok/s | 297.4 tok/s |
 
-วัดตอน build `7635c1f`; ต่อมาอัปเดตเป็น `6a1e889` แล้วยังไม่ได้วัดซ้ำ — decode ติด memory bandwidth จึงต่างกันน้อย ส่วน prompt eval ดีขึ้นชัดกว่า
+ตัว build ใช้ CUDA 13.5.1, `sm_86-real` และ `-march=native` ตัวเลขชุดนี้วัดตอน build `7635c1f` ตอนนี้ engine อยู่ที่ `6a1e889` ยังไม่ได้วัดซ้ำ ความเร็ว decode ติด memory bandwidth ความเร็วจึงต่างกันไม่มาก ส่วน prompt eval ดีขึ้นกว่า
+
+ค่าในรอบวัดคือ context 131072, GPU layers 99, Flash Attention on, unified KV, KV f16, threads 8, batch 256, ubatch 128, หนึ่ง slot, reasoning effort `xhigh`, temperature 0.7, top-k 40, top-p 0.95, min-p 0, repeat penalty 1.05 และ draft-dflash กับ `DFlash2-Muse-Glimmer-1.5-30B-LowVRAM-L3.gguf` ที่ n-max 4
 
 ## เครดิต
 
-สร้างบน [llama.cpp](https://github.com/ggml-org/llama.cpp), ไอคอนจาก [Lucide](https://lucide.dev)
+สร้างบน [llama.cpp](https://github.com/ggml-org/llama.cpp) ไอคอนมาจาก [Lucide](https://lucide.dev)
