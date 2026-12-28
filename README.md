@@ -16,7 +16,8 @@ English | [ไทย](./README-TH.md)
 - Manages sampling presets for temperature, top-p, top-k, min-p, and repeat penalty.
 - Shows live logs for llama-server and for engine updates.
 - Checks the installed engine commit against llama.cpp master. The update dialog lists commits, changed files, and patches from GitHub. Pressing update runs `update-llama.sh` inside the panel.
-- Starts with a model picker, then shows the full load and sampling config on one page.
+- Starts with a model picker, then opens the full config in tabs: Engine & GPU, Draft, Sampling, Advanced, and Config & Presets.
+- The Config & Presets tab downloads, imports, and resets config.json, profiles.json, and presets.json, and lists saved model profiles and sampling presets with load, apply, and delete actions.
 - Exposes engine, MoE, draft, sampler, DRY, XTC, Mirostat, dynamic temperature, adaptive-p, RoPE, YaRN, and memory options in clearly separated sections. An extra arguments field accepts any other llama-server flag.
 - Watches the browser connection. Closing the UI stops llama-server and the panel after about 12 seconds. Minimizing the window keeps everything running. An update already in progress is allowed to finish first.
 - Includes a desktop launcher that opens the UI in a Chrome app window.

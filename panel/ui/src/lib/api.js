@@ -24,4 +24,7 @@ export const api = {
   rescanModels: () => request('POST', '/api/models/rescan', {}),
   savePreset: (preset) => request('POST', '/api/presets', preset),
   deletePreset: (name) => request('POST', '/api/presets/delete', { name }),
+  files: () => request('GET', '/api/files'),
+  saveFile: (id, data) => request('POST', '/api/files/save', { id, data }),
+  resetFile: (id) => request('POST', '/api/files/reset', { id }),
 }

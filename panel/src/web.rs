@@ -5,9 +5,9 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
-use crate::config::{self, Config};
+use crate::config::{self, Config, Preset};
 use crate::engine;
 use crate::json::{esc, parse_json, J};
 use crate::logs;
@@ -80,6 +80,49 @@ fn err_json(msg: &str) -> String { format!("{{\"error\":{}}}", esc(msg)) }
 fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || hay.len() < needle.len() { return None; }
     hay.windows(needle.len()).position(|w| w == needle)
+}
+
+fn short_display_path(path: &std::path::Path) -> String {
+    let s = path.to_string_lossy().to_string();
+    if let Ok(home) = std::env::var("HOME") {
+        let h = home.trim_end_matches('/');
+        if !h.is_empty() {
+            if s == h { return "~".into(); }
+            if let Some(rest) = s.strip_prefix(h) {
+                if rest.starts_with('/') { return format!("~{}", rest); }
+            }
+        }
+    }
+    s
+}
+
+fn file_entry_json(id: &str, name: &str, path: std::path::PathBuf) -> String {
+    let meta = fs::metadata(&path).ok();
+    let exists = meta.is_some();
+    let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+    let modified = meta.as_ref()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let content = fs::read_to_string(&path).ok();
+    let content_json = match content {
+        Some(text) => esc(&text),
+        None => "null".into(),
+    };
+    format!(
+        "{{\"id\":{},\"name\":{},\"path\":{},\"exists\":{},\"size\":{},\"modified\":{},\"content\":{}}}",
+        esc(id), esc(name), esc(&short_display_path(&path)), exists, size, modified, content_json
+    )
+}
+
+fn files_json() -> String {
+    let items = vec![
+        file_entry_json("config", "config.json", paths::config_file()),
+        file_entry_json("profiles", "profiles.json", paths::profiles_file()),
+        file_entry_json("presets", "presets.json", paths::presets_file()),
+    ];
+    format!("{{\"files\":[{}]}}", items.join(","))
 }
 
 fn handle_connection(mut st: TcpStream) {
@@ -155,6 +198,7 @@ fn handle_connection(mut st: TcpStream) {
             }
             "/api/update_status" => json_resp(st, 200, &update::update_status_json()),
             "/api/changes" => json_resp(st, 200, &update::changes_json()),
+            "/api/files" => json_resp(st, 200, &files_json()),
             _ => json_resp(st, 404, "{\"error\":\"not found\"}"),
         }
         return;
@@ -200,6 +244,99 @@ fn handle_connection(mut st: TcpStream) {
                 let pids = engine::stop_engine();
                 let arr = format!("[{}]", pids.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(","));
                 json_resp(st, 200, &format!("{{\"ok\":true,\"stopped\":{}}}", arr));
+            }
+            "/api/files/save" => {
+                let id = j.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                let data = j.get("data").cloned().unwrap_or(J::Null);
+                match id {
+                    "config" => {
+                        if !matches!(data, J::Obj(_)) {
+                            json_resp(st, 400, &err_json("config.json must be a JSON object"));
+                        } else {
+                            let cfg = Config::normalize(&data);
+                            let cfg = config::save_config(&cfg);
+                            json_resp(st, 200, &format!("{{\"ok\":true,\"config\":{}}}", cfg.to_json()));
+                        }
+                    }
+                    "profiles" => {
+                        if let J::Obj(items) = data {
+                            let list: Vec<(String, Config)> = items.into_iter()
+                                .map(|(k, v)| (k, Config::normalize(&v)))
+                                .collect();
+                            match config::replace_profiles(list) {
+                                Ok(n) => json_resp(st, 200, &format!(
+                                    "{{\"ok\":true,\"count\":{},\"profiles\":{}}}",
+                                    n, config::profiles_json()
+                                )),
+                                Err(e) => json_resp(st, 400, &err_json(&e)),
+                            }
+                        } else {
+                            json_resp(st, 400, &err_json("profiles.json must be a JSON object"));
+                        }
+                    }
+                    "presets" => {
+                        if let J::Arr(items) = data {
+                            let mut list: Vec<Preset> = Vec::new();
+                            for (i, item) in items.iter().enumerate() {
+                                if !matches!(item, J::Obj(_)) {
+                                    json_resp(st, 400, &err_json(&format!("Preset #{} must be a JSON object", i + 1)));
+                                    return;
+                                }
+                                let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                                if name.is_empty() || name.len() > 60 {
+                                    json_resp(st, 400, &err_json(&format!("Preset #{} needs a name of 1-60 characters", i + 1)));
+                                    return;
+                                }
+                                if name == "__custom__" {
+                                    json_resp(st, 400, &err_json("The name '__custom__' is reserved"));
+                                    return;
+                                }
+                                list.push(Preset {
+                                    name,
+                                    temperature: item.get("temperature").and_then(|v| v.as_f64()).unwrap_or(0.7),
+                                    top_p: item.get("top_p").and_then(|v| v.as_f64()).unwrap_or(0.95),
+                                    top_k: item.get("top_k").and_then(|v| v.as_f64()).map(|n| n.round() as i64).unwrap_or(40),
+                                    min_p: item.get("min_p").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                                    repeat_penalty: item.get("repeat_penalty").and_then(|v| v.as_f64()).unwrap_or(1.05),
+                                });
+                            }
+                            match config::replace_presets(list) {
+                                Ok(n) => json_resp(st, 200, &format!(
+                                    "{{\"ok\":true,\"count\":{},\"presets\":{}}}",
+                                    n, config::presets_json()
+                                )),
+                                Err(e) => json_resp(st, 400, &err_json(&e)),
+                            }
+                        } else {
+                            json_resp(st, 400, &err_json("presets.json must be a JSON array"));
+                        }
+                    }
+                    _ => json_resp(st, 400, &err_json("Unknown file id")),
+                }
+            }
+            "/api/files/reset" => {
+                let id = j.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                match id {
+                    "config" => {
+                        let cfg = config::save_config(&Config::defaults());
+                        json_resp(st, 200, &format!("{{\"ok\":true,\"config\":{}}}", cfg.to_json()));
+                    }
+                    "profiles" => {
+                        let n = config::reset_profiles();
+                        json_resp(st, 200, &format!(
+                            "{{\"ok\":true,\"count\":{},\"profiles\":{}}}",
+                            n, config::profiles_json()
+                        ));
+                    }
+                    "presets" => {
+                        let n = config::reset_presets();
+                        json_resp(st, 200, &format!(
+                            "{{\"ok\":true,\"count\":{},\"presets\":{}}}",
+                            n, config::presets_json()
+                        ));
+                    }
+                    _ => json_resp(st, 400, &err_json("Unknown file id")),
+                }
             }
             "/api/update" => match update::start_update() {
                 Ok(out) => json_resp(st, 200, &out),

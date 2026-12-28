@@ -2,7 +2,7 @@
   import { app } from '../../lib/state.svelte.js'
 </script>
 
-<section class="card p-4 sm:p-5">
+<div>
   <div class="section-head">
     <h2 class="section-title">Advanced</h2>
     <span class="section-desc">Engine, MoE, sampler, and RoPE options. Any other llama-server flag can go in Extra arguments.</span>
@@ -295,4 +295,4 @@
       <div class="hint">Optional. Split with shell quoting. Use this for any llama-server flag not listed above.</div>
     </div>
   </div>
-</section>
+</div>

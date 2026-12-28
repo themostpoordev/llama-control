@@ -8,6 +8,9 @@ export class ControlState {
   loaded = $state(false)
   loadError = $state('')
   modelChosen = $state(false)
+  activeTab = $state('engine')
+  files = $state([])
+  filesLoading = $state(false)
   models = $state([])
   drafts = $state([])
   presets = $state([])
@@ -207,6 +210,76 @@ export class ControlState {
 
   changeModel() {
     this.modelChosen = false
+  }
+
+  setTab(tab) {
+    this.activeTab = tab
+    if (tab === 'files') this.refreshFiles()
+  }
+
+  async refreshFiles() {
+    this.filesLoading = true
+    try {
+      const r = await api.files()
+      this.files = r.files || []
+    } catch (e) {
+      this.showAlert('err', 'Could not read the config files: ' + e.message)
+    } finally { this.filesLoading = false }
+  }
+
+  async importFile(id, data) {
+    const r = await api.saveFile(id, data)
+    if (r.config) this.config = normalizeClient(r.config)
+    if (r.profiles) this.profiles = r.profiles
+    if (r.presets) this.presets = r.presets
+    await this.pollState()
+    await this.refreshFiles()
+    return r
+  }
+
+  async resetFile(id) {
+    const r = await api.resetFile(id)
+    if (r.config) this.config = normalizeClient(r.config)
+    if (r.profiles) this.profiles = r.profiles
+    if (r.presets) this.presets = r.presets
+    await this.pollState()
+    await this.refreshFiles()
+    return r
+  }
+
+  async loadProfile(path) {
+    const prof = this.profiles[path]
+    if (!prof) throw new Error('Profile not found')
+    clearTimeout(this._saveTimer)
+    this.config = normalizeClient({ ...prof, model: path })
+    this.modelChosen = true
+    this.activeTab = 'engine'
+    await this.saveConfigNow(true)
+    await this.pollState()
+  }
+
+  async deleteProfile(path) {
+    const next = { ...this.profiles }
+    delete next[path]
+    const r = await api.saveFile('profiles', next)
+    this.profiles = r.profiles || next
+    await this.pollState()
+  }
+
+  applyPreset(name) {
+    const p = this.presets.find((x) => x.name === name)
+    if (!p) return false
+    this.config = {
+      ...this.config,
+      sampling_preset: p.name,
+      temperature: p.temperature,
+      top_p: p.top_p,
+      top_k: p.top_k,
+      min_p: p.min_p,
+      repeat_penalty: p.repeat_penalty,
+    }
+    this.scheduleSave()
+    return true
   }
 
   async rescanModels() {

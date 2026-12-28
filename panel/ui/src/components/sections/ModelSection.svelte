@@ -11,7 +11,7 @@
     : '—')
 </script>
 
-<section class="card p-4 sm:p-5">
+<div>
   <div class="section-head">
     <h2 class="section-title">Model and Vision</h2>
     <span class="section-desc">Model file, vision projector, and detected metadata</span>
@@ -61,4 +61,4 @@
       </div>
     {/if}
   </div>
-</section>
+</div>

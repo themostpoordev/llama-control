@@ -44,7 +44,7 @@
   }
 </script>
 
-<section class="card p-4 sm:p-5">
+<div>
   <div class="section-head">
     <h2 class="section-title">Sampling and Presets</h2>
     <span class="section-desc">Presets, reasoning, and core samplers</span>
@@ -111,4 +111,4 @@
       <div class="hint">Uncheck to pass --no-reasoning-preserve and save tokens.</div>
     </div>
   </div>
-</section>
+</div>

@@ -3,7 +3,7 @@
   import { app } from '../../lib/state.svelte.js'
 </script>
 
-<section class="card p-4 sm:p-5">
+<div>
   <div class="section-head">
     <h2 class="section-title">Draft</h2>
     <span class="section-desc">Speculative decoding model and sampling</span>
@@ -47,4 +47,4 @@
     <Zap size={12} class="mr-1 inline -translate-y-px t-accent" />
     draft-dflash picks draft-dflash2 heads automatically. Set spec type to none when no draft is wanted. A draft is suggested when its name matches the model.
   </div>
-</section>
+</div>

@@ -16,7 +16,8 @@
 - สร้าง แก้ไข และลบ sampling preset สำหรับ temperature, top-p, top-k, min-p และ repeat penalty
 - ดู log ของ llama-server และ log ของการอัปเดตแบบสด
 - เทียบ commit ของ engine ที่ติดตั้งอยู่กับ master ของ llama.cpp แล้วเปิดหน้าต่างรายละเอียดที่แสดง commit, ไฟล์ที่เปลี่ยน และ patch จาก GitHub กดอัปเดตแล้วจะรัน `update-llama.sh` ในแผงนี้เลย
-- เปิดมาก่อนด้วยหน้าเลือกโมเดล แล้วค่อยแสดง config ทั้งหมดของโหลดและ sampling ในหน้าเดียว
+- เปิดมาก่อนด้วยหน้าเลือกโมเดล แล้วค่อยแสดง config เป็นแท็บ Engine & GPU, Draft, Sampling, Advanced และ Config & Presets
+- แท็บ Config & Presets ใช้ download, import และ reset ไฟล์ config.json, profiles.json, presets.json พร้อมรายการ saved profile ของแต่ละโมเดลและ sampling preset ที่ load, apply และ delete ได้
 - ตั้งค่า engine, MoE, draft, sampler, DRY, XTC, Mirostat, dynamic temperature, adaptive-p, RoPE, YaRN และหน่วยความจำ แยกหัวข้อชัดเจน และมีช่อง extra arguments ใส่ flag อื่นของ llama-server ได้ทุกตัว
 - คอยดูการเชื่อมต่อจากหน้าเว็บ ปิดหน้าต่างแล้ว llama-server กับ panel จะหยุดเองในประมาณ 12 วินาที ถ้าย่อหน้าต่างไว้จะยังรันต่อ ถ้ากำลังอัปเดตอยู่จะรอให้เสร็จก่อน
 - มีไฟล์ launcher สำหรับหน้าเดสก์ท็อป เปิด UI ในหน้าต่าง Chrome

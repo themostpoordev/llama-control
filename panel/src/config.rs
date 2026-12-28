@@ -362,6 +362,39 @@ pub fn profiles_json() -> String {
     )
 }
 
+/// Replace the saved profile map after normalizing every config.
+pub fn replace_profiles(items: Vec<(String, Config)>) -> Result<usize, String> {
+    let _guard = CONFIG_LOCK.lock();
+    let mut clean: Vec<(String, Config)> = Vec::new();
+    for (k, v) in items {
+        let key = k.trim().to_string();
+        if key.is_empty() { continue; }
+        let parsed = parse_json(&v.to_json()).unwrap_or(J::Null);
+        let mut cfg = Config::normalize(&parsed);
+        cfg.model = key.clone();
+        if let Some(existing) = clean.iter_mut().find(|(ek, _)| ek == &key) {
+            existing.1 = cfg;
+        } else {
+            clean.push((key, cfg));
+        }
+    }
+    write_profiles(&clean);
+    Ok(clean.len())
+}
+
+/// Reset saved profiles to the single active model config.
+pub fn reset_profiles() -> usize {
+    let _guard = CONFIG_LOCK.lock();
+    let cfg = load_config();
+    if cfg.model.is_empty() {
+        write_profiles(&[]);
+        0
+    } else {
+        write_profiles(&[(cfg.model.clone(), cfg)]);
+        1
+    }
+}
+
 // ---------------------------------------------------------------- presets
 
 #[derive(Clone)]
@@ -452,6 +485,40 @@ pub fn delete_preset(name: &str) -> Result<(), String> {
     if items.len() == before { return Err("Preset not found".into()); }
     write_presets(&items);
     Ok(())
+}
+
+/// Replace the whole sampling preset file. Duplicate names keep the last one.
+pub fn replace_presets(items: Vec<Preset>) -> Result<usize, String> {
+    let mut clean: Vec<Preset> = Vec::new();
+    for p in items {
+        let name = p.name.trim().to_string();
+        if name.is_empty() || name.len() > 60 { return Err("Preset name must be 1-60 characters".into()); }
+        if name == "__custom__" { return Err("The name '__custom__' is reserved".into()); }
+        let preset = Preset {
+            name: name.clone(),
+            temperature: p.temperature,
+            top_p: p.top_p,
+            top_k: p.top_k,
+            min_p: p.min_p,
+            repeat_penalty: p.repeat_penalty,
+        };
+        if let Some(existing) = clean.iter_mut().find(|x| x.name == name) {
+            *existing = preset;
+        } else {
+            clean.push(preset);
+        }
+    }
+    let count = clean.len();
+    write_presets(&clean);
+    Ok(count)
+}
+
+/// Restore the built-in sampling presets.
+pub fn reset_presets() -> usize {
+    let items = default_presets();
+    let count = items.len();
+    write_presets(&items);
+    count
 }
 
 #[cfg(test)]

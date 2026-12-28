@@ -4,7 +4,7 @@
   const KV_TYPES = ['f16', 'bf16', 'f32', 'f8_e4m3', 'q8_0', 'q5_1', 'q5_0', 'q4_1', 'q4_0', 'iq4_nl']
 </script>
 
-<section class="card p-4 sm:p-5">
+<div>
   <div class="section-head">
     <h2 class="section-title">Engine and GPU</h2>
     <span class="section-desc">Load capacity, context, cache, and threading</span>
@@ -67,4 +67,4 @@
       <input id="image-max-tokens" class="input" type="number" min="0" bind:value={app.config.image_max_tokens} oninput={() => app.scheduleSave()} />
     </div>
   </div>
-</section>
+</div>
