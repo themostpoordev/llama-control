@@ -1,9 +1,10 @@
 //! HTTP server, JSON API routes, SSE heartbeat and idle watchdog.
+use std::borrow::Cow;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -15,41 +16,87 @@ use crate::models;
 use crate::paths;
 use crate::update;
 
-static LAST_ACTIVITY: Mutex<Option<Instant>> = Mutex::new(None);
+const MAX_HEADER: usize = 64 * 1024;
+const MAX_BODY: usize = 4 * 1024 * 1024;
+const MAX_CONNS: usize = 64;
+const JSON_CT: &str = "application/json; charset=utf-8";
+
+static START: OnceLock<Instant> = OnceLock::new();
+static ACTIVITY_MS: AtomicU64 = AtomicU64::new(0);
 static ACTIVE_SSE: AtomicUsize = AtomicUsize::new(0);
 static SSE_SEEN: AtomicBool = AtomicBool::new(false);
+static OPEN_CONNS: AtomicUsize = AtomicUsize::new(0);
+
+struct ConnGuard;
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        OPEN_CONNS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+fn elapsed_ms() -> u64 {
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
 
 fn touch_activity() {
-    if let Ok(mut g) = LAST_ACTIVITY.lock() { *g = Some(Instant::now()); }
-}
-fn idle_seconds() -> f64 {
-    LAST_ACTIVITY.lock().ok().and_then(|g| *g).map(|t| t.elapsed().as_secs_f64()).unwrap_or(0.0)
+    ACTIVITY_MS.store(elapsed_ms(), Ordering::Relaxed);
 }
 
-fn serve_events(mut st: TcpStream) {
+fn idle_seconds() -> f64 {
+    let last = ACTIVITY_MS.load(Ordering::Relaxed);
+    elapsed_ms().saturating_sub(last) as f64 / 1000.0
+}
+
+fn serve_events(st: &mut TcpStream) {
     let _ = st.set_write_timeout(Some(Duration::from_secs(8)));
     let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nX-Accel-Buffering: no\r\n\r\nretry: 1000\n\n";
     if st.write_all(head.as_bytes()).is_err() || st.flush().is_err() { return; }
-    SSE_SEEN.store(true, Ordering::SeqCst);
-    ACTIVE_SSE.fetch_add(1, Ordering::SeqCst);
+    SSE_SEEN.store(true, Ordering::Relaxed);
+    ACTIVE_SSE.fetch_add(1, Ordering::Relaxed);
     touch_activity();
     loop {
         thread::sleep(Duration::from_secs(4));
         touch_activity();
         if st.write_all(b": ping\n\n").is_err() || st.flush().is_err() { break; }
     }
-    ACTIVE_SSE.fetch_sub(1, Ordering::SeqCst);
+    ACTIVE_SSE.fetch_sub(1, Ordering::Relaxed);
     touch_activity();
 }
 
 fn state_json() -> String {
     let (models_json, drafts_json, roots_json) = models::payload();
-    format!(
-        "{{\"engine\":{},\"models\":{},\"drafts\":{},\"model_roots\":{},\"presets\":{},\"profiles\":{},\"config\":{},\"hardware\":{},\"update\":{},\"panel_port\":{}}}",
-        engine::engine_status_json(), models_json, drafts_json, roots_json,
-        config::presets_json(), config::profiles_json(), config::load_config().to_json(),
-        engine::hw_json(), update::update_status_json(), paths::panel_port()
-    )
+    let engine_json = engine::engine_status_json();
+    let presets_json = config::presets_json();
+    let profiles_json = config::profiles_json();
+    let config_json = config::config_json();
+    let hw = engine::hw_json();
+    let update_json = update::update_status_json();
+    let mut out = String::with_capacity(
+        256 + engine_json.len() + models_json.len() + drafts_json.len() + roots_json.len()
+            + presets_json.len() + profiles_json.len() + config_json.len() + hw.len() + update_json.len()
+    );
+    out.push_str("{\"engine\":");
+    out.push_str(&engine_json);
+    out.push_str(",\"models\":");
+    out.push_str(&models_json);
+    out.push_str(",\"drafts\":");
+    out.push_str(&drafts_json);
+    out.push_str(",\"model_roots\":");
+    out.push_str(&roots_json);
+    out.push_str(",\"presets\":");
+    out.push_str(&presets_json);
+    out.push_str(",\"profiles\":");
+    out.push_str(&profiles_json);
+    out.push_str(",\"config\":");
+    out.push_str(&config_json);
+    out.push_str(",\"hardware\":");
+    out.push_str(&hw);
+    out.push_str(",\"update\":");
+    out.push_str(&update_json);
+    out.push_str(",\"panel_port\":");
+    out.push_str(&paths::panel_port().to_string());
+    out.push('}');
+    out
 }
 
 fn query_get<'a>(query: &'a str, key: &str) -> Option<&'a str> {
@@ -62,19 +109,29 @@ fn query_get<'a>(query: &'a str, key: &str) -> Option<&'a str> {
     None
 }
 
-fn respond(mut st: TcpStream, code: u16, ctype: &str, body: &str) {
-    let reason = match code { 200 => "OK", 400 => "Bad Request", 404 => "Not Found", _ => "Internal Server Error" };
+fn reason(code: u16) -> &'static str {
+    match code {
+        200 => "OK",
+        400 => "Bad Request",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        413 => "Payload Too Large",
+        500 => "Internal Server Error",
+        _ => "Error",
+    }
+}
+
+fn send_response(st: &mut TcpStream, code: u16, ctype: &str, body: &str, keep_alive: bool) -> bool {
+    let conn = if keep_alive { "keep-alive" } else { "close" };
     let head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-        code, reason, ctype, body.len()
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: {}\r\n\r\n",
+        code, reason(code), ctype, body.len(), conn
     );
-    let _ = st.write_all(head.as_bytes());
-    let _ = st.write_all(body.as_bytes());
-    let _ = st.flush();
+    if st.write_all(head.as_bytes()).is_err() { return false; }
+    if !body.is_empty() && st.write_all(body.as_bytes()).is_err() { return false; }
+    st.flush().is_ok()
 }
-fn json_resp(st: TcpStream, code: u16, body: &str) {
-    respond(st, code, "application/json; charset=utf-8", body);
-}
+
 fn err_json(msg: &str) -> String { format!("{{\"error\":{}}}", esc(msg)) }
 
 fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
@@ -125,234 +182,305 @@ fn files_json() -> String {
     format!("{{\"files\":[{}]}}", items.join(","))
 }
 
+fn handle_post(path: &str, j: &J) -> (u16, String) {
+    match path {
+        "/api/config" => {
+            let cfg = Config::from_body(j);
+            match config::save_config(&cfg) {
+                Ok(cfg) => (200, format!("{{\"ok\":true,\"config\":{}}}", cfg.to_json())),
+                Err(e) => (500, err_json(&e)),
+            }
+        }
+        "/api/models/rescan" => {
+            models::rescan();
+            let (m, d, r) = models::payload();
+            (
+                200,
+                format!("{{\"ok\":true,\"models\":{},\"drafts\":{},\"model_roots\":{}}}", &*m, &*d, &*r),
+            )
+        }
+        "/api/presets" => {
+            let name = j.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let temperature = j.get("temperature").and_then(|v| v.as_f64()).unwrap_or(0.7);
+            let top_p = j.get("top_p").and_then(|v| v.as_f64()).unwrap_or(0.95);
+            let top_k = j.get("top_k").and_then(|v| v.as_f64()).map(|n| n.round() as i64).unwrap_or(40);
+            let min_p = j.get("min_p").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let repeat_penalty = j.get("repeat_penalty").and_then(|v| v.as_f64()).unwrap_or(1.05);
+            match config::save_preset(&name, temperature, top_p, top_k, min_p, repeat_penalty) {
+                Ok(()) => (200, format!("{{\"ok\":true,\"presets\":{}}}", config::presets_json())),
+                Err(e) => (400, err_json(&e)),
+            }
+        }
+        "/api/presets/delete" => {
+            let name = j.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            match config::delete_preset(&name) {
+                Ok(()) => (200, format!("{{\"ok\":true,\"presets\":{}}}", config::presets_json())),
+                Err(e) => (400, err_json(&e)),
+            }
+        }
+        "/api/start" => match engine::start_engine(j) {
+            Ok(out) => (200, out),
+            Err(e) => (400, err_json(&e)),
+        },
+        "/api/stop" => {
+            let pids = engine::stop_engine();
+            let mut arr = String::new();
+            for (i, p) in pids.iter().enumerate() {
+                if i > 0 { arr.push(','); }
+                arr.push_str(&p.to_string());
+            }
+            (200, format!("{{\"ok\":true,\"stopped\":[{}]}}", arr))
+        }
+        "/api/files/save" => {
+            let id = j.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let data = j.get("data").cloned().unwrap_or(J::Null);
+            match id {
+                "config" => {
+                    if !matches!(data, J::Obj(_)) {
+                        return (400, err_json("config.json must be a JSON object"));
+                    }
+                    let cfg = Config::normalize(&data);
+                    match config::save_config(&cfg) {
+                        Ok(cfg) => (200, format!("{{\"ok\":true,\"config\":{}}}", cfg.to_json())),
+                        Err(e) => (500, err_json(&e)),
+                    }
+                }
+                "profiles" => {
+                    if let J::Obj(items) = data {
+                        let list: Vec<(String, Config)> = items.into_iter()
+                            .map(|(k, v)| (k, Config::normalize(&v)))
+                            .collect();
+                        match config::replace_profiles(list) {
+                            Ok(n) => (
+                                200,
+                                format!("{{\"ok\":true,\"count\":{},\"profiles\":{}}}", n, config::profiles_json()),
+                            ),
+                            Err(e) => (500, err_json(&e)),
+                        }
+                    } else {
+                        (400, err_json("profiles.json must be a JSON object"))
+                    }
+                }
+                "presets" => {
+                    if let J::Arr(items) = data {
+                        let mut list: Vec<Preset> = Vec::with_capacity(items.len());
+                        for (i, item) in items.iter().enumerate() {
+                            if !matches!(item, J::Obj(_)) {
+                                return (400, err_json(&format!("Preset #{} must be a JSON object", i + 1)));
+                            }
+                            let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                            if name.is_empty() || name.len() > 60 {
+                                return (400, err_json(&format!("Preset #{} needs a name of 1-60 characters", i + 1)));
+                            }
+                            if name == "__custom__" {
+                                return (400, err_json("The name '__custom__' is reserved"));
+                            }
+                            list.push(Preset {
+                                name,
+                                temperature: item.get("temperature").and_then(|v| v.as_f64()).unwrap_or(0.7),
+                                top_p: item.get("top_p").and_then(|v| v.as_f64()).unwrap_or(0.95),
+                                top_k: item.get("top_k").and_then(|v| v.as_f64()).map(|n| n.round() as i64).unwrap_or(40),
+                                min_p: item.get("min_p").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                                repeat_penalty: item.get("repeat_penalty").and_then(|v| v.as_f64()).unwrap_or(1.05),
+                            });
+                        }
+                        match config::replace_presets(list) {
+                            Ok(n) => (
+                                200,
+                                format!("{{\"ok\":true,\"count\":{},\"presets\":{}}}", n, config::presets_json()),
+                            ),
+                            Err(e) => (400, err_json(&e)),
+                        }
+                    } else {
+                        (400, err_json("presets.json must be a JSON array"))
+                    }
+                }
+                _ => (400, err_json("Unknown file id")),
+            }
+        }
+        "/api/files/reset" => {
+            let id = j.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            match id {
+                "config" => match config::save_config(&Config::defaults()) {
+                    Ok(cfg) => (200, format!("{{\"ok\":true,\"config\":{}}}", cfg.to_json())),
+                    Err(e) => (500, err_json(&e)),
+                },
+                "profiles" => match config::reset_profiles() {
+                    Ok(n) => (
+                        200,
+                        format!("{{\"ok\":true,\"count\":{},\"profiles\":{}}}", n, config::profiles_json()),
+                    ),
+                    Err(e) => (500, err_json(&e)),
+                },
+                "presets" => match config::reset_presets() {
+                    Ok(n) => (
+                        200,
+                        format!("{{\"ok\":true,\"count\":{},\"presets\":{}}}", n, config::presets_json()),
+                    ),
+                    Err(e) => (500, err_json(&e)),
+                },
+                _ => (400, err_json("Unknown file id")),
+            }
+        }
+        "/api/update" => match update::start_update() {
+            Ok(out) => (200, out),
+            Err(e) => (400, err_json(&e)),
+        },
+        _ => (404, "{\"error\":\"not found\"}".to_string()),
+    }
+}
+
 fn handle_connection(mut st: TcpStream) {
-    let _ = st.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = st.set_nodelay(true);
+    let _ = st.set_read_timeout(Some(Duration::from_secs(20)));
     let _ = st.set_write_timeout(Some(Duration::from_secs(15)));
     let mut buf: Vec<u8> = Vec::with_capacity(4096);
-    let mut tmp = [0u8; 2048];
-    let mut header_end: Option<usize> = None;
-    while buf.len() < 64 * 1024 {
-        match st.read(&mut tmp) {
-            Ok(0) => break,
-            Ok(n) => {
-                buf.extend_from_slice(&tmp[..n]);
-                if let Some(pos) = find_subslice(&buf, b"\r\n\r\n") {
-                    header_end = Some(pos + 4);
-                    break;
-                }
-            }
-            Err(_) => break,
-        }
-    }
-    let header_end = match header_end {
-        Some(h) => h,
-        None => { let _ = write!(st, "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"); return; }
-    };
-    let head_text = String::from_utf8_lossy(&buf[..header_end]).to_string();
-    let mut lines = head_text.split("\r\n");
-    let first = lines.next().unwrap_or("");
-    let mut first_parts = first.split_whitespace();
-    let method = first_parts.next().unwrap_or("GET").to_string();
-    let target = first_parts.next().unwrap_or("/").to_string();
-    let mut content_len: usize = 0;
-    for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            if k.trim().eq_ignore_ascii_case("content-length") {
-                content_len = v.trim().parse().unwrap_or(0);
-            }
-        }
-    }
-    let body_start = header_end;
-    while buf.len() < body_start + content_len {
-        match st.read(&mut tmp) {
-            Ok(0) => break,
-            Ok(n) => buf.extend_from_slice(&tmp[..n]),
-            Err(_) => break,
-        }
-    }
-    let body = String::from_utf8_lossy(&buf[body_start..std::cmp::min(buf.len(), body_start + content_len)]).to_string();
-    let (path, query) = match target.split_once('?') {
-        Some((p, q)) => (p.to_string(), q.to_string()),
-        None => (target.clone(), String::new()),
-    };
-    if std::env::var("PANEL_DEBUG").is_ok() {
-        eprintln!("[req] {} {} len={}", method, path, content_len);
-    }
-    touch_activity();
+    let mut tmp = [0u8; 4096];
 
-    if method == "GET" {
-        match path.as_str() {
-            "/api/events" => { serve_events(st); return; }
-            "/" | "/index.html" => respond(st, 200, "text/html; charset=utf-8", include_str!("../ui/dist/index.html")),
-            "/icon.svg" | "/favicon.ico" => respond(st, 200, "image/svg+xml", include_str!("../../assets/llama-muse.svg")),
-            "/api/ping" => json_resp(st, 200, "{\"ok\":true}"),
-            "/api/state" => json_resp(st, 200, &state_json()),
-            "/api/logs" => {
-                let name = query_get(&query, "name").unwrap_or("server");
-                let off = query_get(&query, "offset").and_then(|v| v.parse::<u64>().ok());
-                json_resp(st, 200, &logs::read_log_json(name, off));
+    loop {
+        let header_end = loop {
+            if let Some(pos) = find_subslice(&buf, b"\r\n\r\n") {
+                break pos + 4;
             }
-            "/api/check_update" => {
-                let force = matches!(query_get(&query, "force"), Some("1") | Some("true"));
-                json_resp(st, 200, &update::check_update_json(force));
+            if buf.len() >= MAX_HEADER {
+                let _ = send_response(&mut st, 400, "text/plain; charset=utf-8", "request header too large", false);
+                return;
             }
-            "/api/update_status" => json_resp(st, 200, &update::update_status_json()),
-            "/api/changes" => json_resp(st, 200, &update::changes_json()),
-            "/api/files" => json_resp(st, 200, &files_json()),
-            _ => json_resp(st, 404, "{\"error\":\"not found\"}"),
-        }
-        return;
-    }
+            match st.read(&mut tmp) {
+                Ok(0) => return,
+                Ok(n) => buf.extend_from_slice(&tmp[..n]),
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(_) => return,
+            }
+        };
 
-    if method == "POST" {
-        let j = parse_json(&body).unwrap_or(J::Null);
-        match path.as_str() {
-            "/api/config" => {
-                let cfg = Config::from_body(&j);
-                let cfg = config::save_config(&cfg);
-                json_resp(st, 200, &format!("{{\"ok\":true,\"config\":{}}}", cfg.to_json()));
-            }
-            "/api/models/rescan" => {
-                models::rescan();
-                let (m, d, r) = models::payload();
-                json_resp(st, 200, &format!("{{\"ok\":true,\"models\":{},\"drafts\":{},\"model_roots\":{}}}", m, d, r));
-            }
-            "/api/presets" => {
-                let name = j.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let temperature = j.get("temperature").and_then(|v| v.as_f64()).unwrap_or(0.7);
-                let top_p = j.get("top_p").and_then(|v| v.as_f64()).unwrap_or(0.95);
-                let top_k = j.get("top_k").and_then(|v| v.as_f64()).map(|n| n.round() as i64).unwrap_or(40);
-                let min_p = j.get("min_p").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                let repeat_penalty = j.get("repeat_penalty").and_then(|v| v.as_f64()).unwrap_or(1.05);
-                match config::save_preset(&name, temperature, top_p, top_k, min_p, repeat_penalty) {
-                    Ok(()) => json_resp(st, 200, &format!("{{\"ok\":true,\"presets\":{}}}", config::presets_json())),
-                    Err(e) => json_resp(st, 400, &err_json(&e)),
-                }
-            }
-            "/api/presets/delete" => {
-                let name = j.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                match config::delete_preset(&name) {
-                    Ok(()) => json_resp(st, 200, &format!("{{\"ok\":true,\"presets\":{}}}", config::presets_json())),
-                    Err(e) => json_resp(st, 400, &err_json(&e)),
-                }
-            }
-            "/api/start" => match engine::start_engine(&j) {
-                Ok(out) => json_resp(st, 200, &out),
-                Err(e) => json_resp(st, 400, &err_json(&e)),
-            },
-            "/api/stop" => {
-                let pids = engine::stop_engine();
-                let arr = format!("[{}]", pids.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(","));
-                json_resp(st, 200, &format!("{{\"ok\":true,\"stopped\":{}}}", arr));
-            }
-            "/api/files/save" => {
-                let id = j.get("id").and_then(|v| v.as_str()).unwrap_or("");
-                let data = j.get("data").cloned().unwrap_or(J::Null);
-                match id {
-                    "config" => {
-                        if !matches!(data, J::Obj(_)) {
-                            json_resp(st, 400, &err_json("config.json must be a JSON object"));
-                        } else {
-                            let cfg = Config::normalize(&data);
-                            let cfg = config::save_config(&cfg);
-                            json_resp(st, 200, &format!("{{\"ok\":true,\"config\":{}}}", cfg.to_json()));
-                        }
-                    }
-                    "profiles" => {
-                        if let J::Obj(items) = data {
-                            let list: Vec<(String, Config)> = items.into_iter()
-                                .map(|(k, v)| (k, Config::normalize(&v)))
-                                .collect();
-                            match config::replace_profiles(list) {
-                                Ok(n) => json_resp(st, 200, &format!(
-                                    "{{\"ok\":true,\"count\":{},\"profiles\":{}}}",
-                                    n, config::profiles_json()
-                                )),
-                                Err(e) => json_resp(st, 400, &err_json(&e)),
-                            }
-                        } else {
-                            json_resp(st, 400, &err_json("profiles.json must be a JSON object"));
-                        }
-                    }
-                    "presets" => {
-                        if let J::Arr(items) = data {
-                            let mut list: Vec<Preset> = Vec::new();
-                            for (i, item) in items.iter().enumerate() {
-                                if !matches!(item, J::Obj(_)) {
-                                    json_resp(st, 400, &err_json(&format!("Preset #{} must be a JSON object", i + 1)));
-                                    return;
-                                }
-                                let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-                                if name.is_empty() || name.len() > 60 {
-                                    json_resp(st, 400, &err_json(&format!("Preset #{} needs a name of 1-60 characters", i + 1)));
-                                    return;
-                                }
-                                if name == "__custom__" {
-                                    json_resp(st, 400, &err_json("The name '__custom__' is reserved"));
-                                    return;
-                                }
-                                list.push(Preset {
-                                    name,
-                                    temperature: item.get("temperature").and_then(|v| v.as_f64()).unwrap_or(0.7),
-                                    top_p: item.get("top_p").and_then(|v| v.as_f64()).unwrap_or(0.95),
-                                    top_k: item.get("top_k").and_then(|v| v.as_f64()).map(|n| n.round() as i64).unwrap_or(40),
-                                    min_p: item.get("min_p").and_then(|v| v.as_f64()).unwrap_or(0.0),
-                                    repeat_penalty: item.get("repeat_penalty").and_then(|v| v.as_f64()).unwrap_or(1.05),
-                                });
-                            }
-                            match config::replace_presets(list) {
-                                Ok(n) => json_resp(st, 200, &format!(
-                                    "{{\"ok\":true,\"count\":{},\"presets\":{}}}",
-                                    n, config::presets_json()
-                                )),
-                                Err(e) => json_resp(st, 400, &err_json(&e)),
-                            }
-                        } else {
-                            json_resp(st, 400, &err_json("presets.json must be a JSON array"));
-                        }
-                    }
-                    _ => json_resp(st, 400, &err_json("Unknown file id")),
-                }
-            }
-            "/api/files/reset" => {
-                let id = j.get("id").and_then(|v| v.as_str()).unwrap_or("");
-                match id {
-                    "config" => {
-                        let cfg = config::save_config(&Config::defaults());
-                        json_resp(st, 200, &format!("{{\"ok\":true,\"config\":{}}}", cfg.to_json()));
-                    }
-                    "profiles" => {
-                        let n = config::reset_profiles();
-                        json_resp(st, 200, &format!(
-                            "{{\"ok\":true,\"count\":{},\"profiles\":{}}}",
-                            n, config::profiles_json()
-                        ));
-                    }
-                    "presets" => {
-                        let n = config::reset_presets();
-                        json_resp(st, 200, &format!(
-                            "{{\"ok\":true,\"count\":{},\"presets\":{}}}",
-                            n, config::presets_json()
-                        ));
-                    }
-                    _ => json_resp(st, 400, &err_json("Unknown file id")),
-                }
-            }
-            "/api/update" => match update::start_update() {
-                Ok(out) => json_resp(st, 200, &out),
-                Err(e) => json_resp(st, 400, &err_json(&e)),
-            },
-            _ => json_resp(st, 404, "{\"error\":\"not found\"}"),
+        let head = String::from_utf8_lossy(&buf[..header_end]);
+        let mut lines = head.split("\r\n");
+        let first = lines.next().unwrap_or("");
+        let mut parts = first.split_whitespace();
+        let method = parts.next().unwrap_or("").to_string();
+        let target = parts.next().unwrap_or("").to_string();
+        let version = parts.next().unwrap_or("HTTP/1.0").to_string();
+        if method.is_empty() || !target.starts_with('/') || !version.starts_with("HTTP/") {
+            let _ = send_response(&mut st, 400, "text/plain; charset=utf-8", "bad request", false);
+            return;
         }
-        return;
-    }
+        let mut content_len: usize = 0;
+        let mut bad_header = false;
+        let mut conn_close = false;
+        let mut conn_keep = false;
+        for line in lines {
+            if let Some((k, v)) = line.split_once(':') {
+                let k = k.trim();
+                if k.eq_ignore_ascii_case("content-length") {
+                    match v.trim().parse::<usize>() {
+                        Ok(n) => content_len = n,
+                        Err(_) => bad_header = true,
+                    }
+                } else if k.eq_ignore_ascii_case("connection") {
+                    for token in v.split(',') {
+                        let t = token.trim();
+                        if t.eq_ignore_ascii_case("close") { conn_close = true; }
+                        if t.eq_ignore_ascii_case("keep-alive") { conn_keep = true; }
+                    }
+                }
+            }
+        }
+        if bad_header {
+            let _ = send_response(&mut st, 400, "text/plain; charset=utf-8", "bad content-length", false);
+            return;
+        }
+        if content_len > MAX_BODY {
+            let _ = send_response(&mut st, 413, "text/plain; charset=utf-8", "request body too large", false);
+            return;
+        }
+        let total = match header_end.checked_add(content_len) {
+            Some(t) if t <= MAX_HEADER + MAX_BODY => t,
+            _ => {
+                let _ = send_response(&mut st, 413, "text/plain; charset=utf-8", "request too large", false);
+                return;
+            }
+        };
+        while buf.len() < total {
+            match st.read(&mut tmp) {
+                Ok(0) => return,
+                Ok(n) => buf.extend_from_slice(&tmp[..n]),
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(_) => return,
+            }
+        }
+        let body = String::from_utf8_lossy(&buf[header_end..total]).to_string();
+        let (path, query) = match target.split_once('?') {
+            Some((p, q)) => (p.to_string(), q.to_string()),
+            None => (target.clone(), String::new()),
+        };
+        let keep_alive = if version.eq_ignore_ascii_case("HTTP/1.1") {
+            !conn_close
+        } else {
+            conn_keep && !conn_close
+        };
+        if std::env::var("PANEL_DEBUG").is_ok() {
+            eprintln!("[req] {} {} len={}", method, path, content_len);
+        }
+        touch_activity();
 
-    respond(st, 404, "text/plain; charset=utf-8", "not found");
+        if method == "GET" {
+            if path == "/api/events" {
+                serve_events(&mut st);
+                return;
+            }
+            let (code, ctype, resp): (u16, &str, Cow<'static, str>) = match path.as_str() {
+                "/" | "/index.html" => (200, "text/html; charset=utf-8", Cow::Borrowed(include_str!("../ui/dist/index.html"))),
+                "/icon.svg" | "/favicon.ico" => (200, "image/svg+xml", Cow::Borrowed(include_str!("../../assets/llama-muse.svg"))),
+                "/api/ping" => (200, JSON_CT, Cow::Borrowed("{\"ok\":true}")),
+                "/api/state" => (200, JSON_CT, Cow::Owned(state_json())),
+                "/api/logs" => {
+                    let name = query_get(&query, "name").unwrap_or("server");
+                    let off = query_get(&query, "offset").and_then(|v| v.parse::<u64>().ok());
+                    (200, JSON_CT, Cow::Owned(logs::read_log_json(name, off)))
+                }
+                "/api/check_update" => {
+                    let force = matches!(query_get(&query, "force"), Some("1") | Some("true"));
+                    (200, JSON_CT, Cow::Owned(update::check_update_json(force)))
+                }
+                "/api/update_status" => (200, JSON_CT, Cow::Owned(update::update_status_json())),
+                "/api/changes" => (200, JSON_CT, Cow::Owned(update::changes_json())),
+                "/api/files" => (200, JSON_CT, Cow::Owned(files_json())),
+                _ => (404, JSON_CT, Cow::Borrowed("{\"error\":\"not found\"}")),
+            };
+            if !send_response(&mut st, code, ctype, resp.as_ref(), keep_alive) || !keep_alive {
+                return;
+            }
+        } else if method == "POST" {
+            let j = parse_json(&body).unwrap_or(J::Null);
+            let (code, resp) = handle_post(&path, &j);
+            if !send_response(&mut st, code, JSON_CT, &resp, keep_alive) || !keep_alive {
+                return;
+            }
+        } else {
+            let _ = send_response(&mut st, 405, "text/plain; charset=utf-8", "method not allowed", false);
+            return;
+        }
+
+        if buf.len() == total {
+            buf.clear();
+        } else {
+            buf.drain(..total);
+        }
+    }
 }
 
 pub fn run() {
-    let _ = fs::create_dir_all(paths::logs_dir());
+    if let Err(e) = fs::create_dir_all(paths::logs_dir()) {
+        eprintln!("failed to create log directory: {}", e);
+    }
+    elapsed_ms();
+    touch_activity();
     config::seed_profiles();
+    let _warm_models = models::payload();
+    engine::start_hw_sampler();
+    models::start_scanner();
+
     let port = paths::panel_port();
     let listener = match TcpListener::bind(("127.0.0.1", port)) {
         Ok(l) => l,
@@ -363,19 +491,40 @@ pub fn run() {
     };
     println!("Llama Control panel (Rust): http://127.0.0.1:{}", port);
     touch_activity();
-    thread::spawn(|| loop {
-        thread::sleep(Duration::from_secs(2));
-        let idle = idle_seconds();
-        let active = ACTIVE_SSE.load(Ordering::SeqCst);
-        let seen = SSE_SEEN.load(Ordering::SeqCst);
-        let limit = if active > 0 { 30.0 } else if seen { 12.0 } else { 45.0 };
-        if idle > limit && !update::update_running() {
-            engine::stop_engine();
-            let _ = fs::remove_file(paths::panel_pid_file());
-            std::process::exit(0);
-        }
-    });
+    if let Err(e) = thread::Builder::new()
+        .name("watchdog".into())
+        .stack_size(128 * 1024)
+        .spawn(|| loop {
+            thread::sleep(Duration::from_secs(2));
+            let idle = idle_seconds();
+            let active = ACTIVE_SSE.load(Ordering::Relaxed);
+            let seen = SSE_SEEN.load(Ordering::Relaxed);
+            let limit = if active > 0 { 30.0 } else if seen { 12.0 } else { 45.0 };
+            if idle > limit && !update::update_running() {
+                engine::stop_engine();
+                let _ = fs::remove_file(paths::panel_pid_file());
+                std::process::exit(0);
+            }
+        })
+    {
+        eprintln!("watchdog failed to start: {}", e);
+    }
     for stream in listener.incoming().flatten() {
-        thread::spawn(move || handle_connection(stream));
+        if OPEN_CONNS.fetch_add(1, Ordering::Relaxed) >= MAX_CONNS {
+            OPEN_CONNS.fetch_sub(1, Ordering::Relaxed);
+            drop(stream);
+            continue;
+        }
+        let spawned = thread::Builder::new()
+            .name("http".into())
+            .stack_size(512 * 1024)
+            .spawn(move || {
+                let _guard = ConnGuard;
+                handle_connection(stream);
+            });
+        if let Err(e) = spawned {
+            OPEN_CONNS.fetch_sub(1, Ordering::Relaxed);
+            eprintln!("failed to spawn connection thread: {}", e);
+        }
     }
 }

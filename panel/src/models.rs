@@ -1,11 +1,12 @@
 //! Automatic GGUF model discovery, light metadata reading, split-shard
 //! grouping, mmproj detection and draft-model candidates.
 use std::collections::BTreeSet;
+use std::convert::TryFrom;
 use std::fs::{self, File};
-use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, UNIX_EPOCH};
 
 use crate::json::esc;
 use crate::paths;
@@ -38,35 +39,36 @@ struct GgufMeta {
     context_length: Option<u64>,
 }
 
-static MODELS_CACHE: Mutex<Option<(Instant, String, String, String)>> = Mutex::new(None);
-/// Metadata cache keyed by (path, file size). Avoids re-reading GGUF headers on
-/// every rescan while still picking up changed/new files automatically.
-static META_CACHE: Mutex<Vec<(String, u64, Option<GgufMeta>)>> = Mutex::new(Vec::new());
+type ModelPayload = (Arc<str>, Arc<str>, Arc<str>);
 
-fn cached_gguf_meta(path: &Path, size: u64) -> Option<GgufMeta> {
+static MODELS_CACHE: Mutex<Option<ModelPayload>> = Mutex::new(None);
+static SCAN_LOCK: Mutex<()> = Mutex::new(());
+/// Metadata cache keyed by (path, file size, mtime). Avoids re-reading GGUF
+/// headers while still picking up changed files.
+static META_CACHE: Mutex<Vec<(String, u64, u64, Option<GgufMeta>)>> = Mutex::new(Vec::new());
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn cached_gguf_meta(path: &Path, size: u64, mtime: u64) -> Option<GgufMeta> {
     let key = path.to_string_lossy().to_string();
-    if let Ok(g) = META_CACHE.lock() {
-        if let Some((_, sz, meta)) = g.iter().find(|(p, _, _)| p == &key) {
-            if *sz == size { return meta.clone(); }
+    {
+        let g = lock(&META_CACHE);
+        if let Some((_, sz, mt, meta)) = g.iter().find(|(p, _, _, _)| p == &key) {
+            if *sz == size && *mt == mtime { return meta.clone(); }
         }
     }
     let meta = read_gguf_meta(path);
-    if let Ok(mut g) = META_CACHE.lock() {
-        if let Some(item) = g.iter_mut().find(|(p, _, _)| p == &key) {
-            item.1 = size;
-            item.2 = meta.clone();
-        } else {
-            g.push((key, size, meta.clone()));
-        }
+    let mut g = lock(&META_CACHE);
+    if let Some(item) = g.iter_mut().find(|(p, _, _, _)| p == &key) {
+        item.1 = size;
+        item.2 = mtime;
+        item.3 = meta.clone();
+    } else {
+        g.push((key, size, mtime, meta.clone()));
     }
     meta
-}
-
-/// Force the next `payload()` call to rescan disk.
-pub fn rescan() {
-    if let Ok(mut g) = MODELS_CACHE.lock() {
-        *g = None;
-    }
 }
 
 fn read_u32_exact(r: &mut BufReader<File>) -> Option<u32> {
@@ -81,14 +83,15 @@ fn read_u64_exact(r: &mut BufReader<File>) -> Option<u64> {
 }
 fn skip_bytes(r: &mut BufReader<File>, n: u64) -> Option<()> {
     if n > (1u64 << 40) { return None; }
-    r.seek(SeekFrom::Current(n as i64)).ok().map(|_| ())
+    let rel = i64::try_from(n).ok()?;
+    r.seek_relative(rel).ok()
 }
 fn read_string(r: &mut BufReader<File>, max: usize) -> Option<String> {
-    let len = read_u64_exact(r)?;
-    if len > max as u64 { return None; }
-    let mut buf = vec![0u8; len as usize];
+    let len = usize::try_from(read_u64_exact(r)?).ok()?;
+    if len > max { return None; }
+    let mut buf = vec![0u8; len];
     r.read_exact(&mut buf).ok()?;
-    Some(String::from_utf8_lossy(&buf).to_string())
+    Some(String::from_utf8_lossy(&buf).into_owned())
 }
 fn skip_string(r: &mut BufReader<File>) -> Option<()> {
     let len = read_u64_exact(r)?;
@@ -124,7 +127,7 @@ fn read_gguf_meta(path: &Path) -> Option<GgufMeta> {
     let f = File::open(path).ok()?;
     let size = f.metadata().ok()?.len();
     if size < 24 { return None; }
-    let mut r = BufReader::new(f);
+    let mut r = BufReader::with_capacity(64 * 1024, f);
     let mut magic = [0u8; 4];
     r.read_exact(&mut magic).ok()?;
     if &magic != b"GGUF" { return None; }
@@ -138,7 +141,7 @@ fn read_gguf_meta(path: &Path) -> Option<GgufMeta> {
     for _ in 0..max_keys {
         let key = read_string(&mut r, 4096)?;
         let vtype = read_u32_exact(&mut r)?;
-        let want_ctx = !arch.is_empty() && key == format!("{}.context_length", arch);
+        let want_ctx = !arch.is_empty() && key.strip_suffix(".context_length").map(|p| p == arch).unwrap_or(false);
         if key == "general.architecture" && vtype == 8 {
             arch = read_string(&mut r, 256)?;
         } else if key == "general.name" && vtype == 8 {
@@ -225,16 +228,7 @@ fn suggested_draft(model_name: &str, dedicated: &[DraftEntry]) -> String {
     String::new()
 }
 
-/// Returns `(models_json, drafts_json, model_roots_json)`.
-pub fn payload() -> (String, String, String) {
-    if let Ok(g) = MODELS_CACHE.lock() {
-        if let Some((t, m, d, r)) = g.as_ref() {
-            if t.elapsed() < Duration::from_secs(3) {
-                return (m.clone(), d.clone(), r.clone());
-            }
-        }
-    }
-
+fn compute_payload() -> ModelPayload {
     let roots = paths::model_roots();
     let mut files: Vec<PathBuf> = Vec::new();
     for root in &roots {
@@ -259,7 +253,13 @@ pub fn payload() -> (String, String, String) {
         if let Some((idx, _total)) = split_info(&fname) {
             if idx != 1 { continue; }
         }
-        let size = fs::metadata(f).map(|m| m.len()).unwrap_or(0);
+        let md = fs::metadata(f).ok();
+        let size = md.as_ref().map(|m| m.len()).unwrap_or(0);
+        let mtime = md.as_ref()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
         let path_s = f.to_string_lossy().to_string();
         if is_draft_name(&low) {
             let loc = f.parent().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
@@ -285,7 +285,7 @@ pub fn payload() -> (String, String, String) {
             .find_map(|root| parent.strip_prefix(root).ok().map(|p| p.to_string_lossy().to_string()))
             .unwrap_or_else(|| parent.to_string_lossy().to_string());
         let split_total = split_info(&fname).map(|(_, total)| total);
-        let meta = cached_gguf_meta(f, size);
+        let meta = cached_gguf_meta(f, size, mtime);
         let arch = meta.as_ref().map(|m| m.arch.clone()).unwrap_or_default();
         let meta_name = meta.as_ref().map(|m| m.name.clone()).unwrap_or_default();
         let context_length = meta.and_then(|m| m.context_length);
@@ -315,33 +315,84 @@ pub fn payload() -> (String, String, String) {
         m.suggested_draft = suggested_draft(&m.name, &dedicated_drafts);
     }
 
-    let models_json = format!(
-        "[{}]",
-        models.iter().map(|m| format!(
+    let mut models_json = String::with_capacity(models.len() * 256 + 16);
+    models_json.push('[');
+    for (i, m) in models.iter().enumerate() {
+        if i > 0 { models_json.push(','); }
+        let mmprojs = m.mmprojs.iter().map(|p| esc(p)).collect::<Vec<_>>().join(",");
+        models_json.push_str(&format!(
             "{{\"path\":{},\"name\":{},\"size\":{},\"folder\":{},\"has_mmproj\":{},\"mmprojs\":[{}],\"arch\":{},\"meta_name\":{},\"context_length\":{},\"suggested_draft\":{},\"split_total\":{}}}",
             esc(&m.path), esc(&m.name), m.size, esc(&m.folder),
-            if m.mmprojs.is_empty() { "false" } else { "true" },
-            m.mmprojs.iter().map(|p| esc(p)).collect::<Vec<_>>().join(","),
+            if m.mmprojs.is_empty() { "false" } else { "true" }, mmprojs,
             esc(&m.arch), esc(&m.meta_name),
             m.context_length.map(|n| n.to_string()).unwrap_or_else(|| "null".into()),
             esc(&m.suggested_draft),
             m.split_total.map(|n| n.to_string()).unwrap_or_else(|| "null".into())
-        )).collect::<Vec<_>>().join(",")
-    );
-    let drafts_json = format!(
-        "[{}]",
-        drafts.iter().map(|d| format!(
+        ));
+    }
+    models_json.push(']');
+
+    let mut drafts_json = String::with_capacity(drafts.len() * 128 + 16);
+    drafts_json.push('[');
+    for (i, d) in drafts.iter().enumerate() {
+        if i > 0 { drafts_json.push(','); }
+        drafts_json.push_str(&format!(
             "{{\"path\":{},\"name\":{},\"size\":{},\"location\":{},\"dedicated\":{}}}",
             esc(&d.path), esc(&d.name), d.size, esc(&d.location), d.dedicated
-        )).collect::<Vec<_>>().join(",")
-    );
-    let roots_json = format!(
-        "[{}]",
-        roots.iter().map(|r| esc(&r.to_string_lossy())).collect::<Vec<_>>().join(",")
-    );
-
-    if let Ok(mut g) = MODELS_CACHE.lock() {
-        *g = Some((Instant::now(), models_json.clone(), drafts_json.clone(), roots_json.clone()));
+        ));
     }
-    (models_json, drafts_json, roots_json)
+    drafts_json.push(']');
+
+    let mut roots_json = String::with_capacity(roots.len() * 48 + 16);
+    roots_json.push('[');
+    for (i, r) in roots.iter().enumerate() {
+        if i > 0 { roots_json.push(','); }
+        roots_json.push_str(&esc(&r.to_string_lossy()));
+    }
+    roots_json.push(']');
+
+    (Arc::from(models_json), Arc::from(drafts_json), Arc::from(roots_json))
+}
+
+fn scan_into_cache() -> ModelPayload {
+    let _guard = lock(&SCAN_LOCK);
+    if let Some((m, d, r)) = lock(&MODELS_CACHE).as_ref() {
+        return (Arc::clone(m), Arc::clone(d), Arc::clone(r));
+    }
+    let fresh = compute_payload();
+    store_payload(&fresh);
+    fresh
+}
+
+fn store_payload(p: &ModelPayload) {
+    *lock(&MODELS_CACHE) = Some((Arc::clone(&p.0), Arc::clone(&p.1), Arc::clone(&p.2)));
+}
+
+/// Returns `(models_json, drafts_json, model_roots_json)` from memory.
+pub fn payload() -> ModelPayload {
+    if let Some((m, d, r)) = lock(&MODELS_CACHE).as_ref() {
+        return (Arc::clone(m), Arc::clone(d), Arc::clone(r));
+    }
+    scan_into_cache()
+}
+
+/// Force a full rescan and refresh the cache.
+pub fn rescan() {
+    let _guard = lock(&SCAN_LOCK);
+    let fresh = compute_payload();
+    store_payload(&fresh);
+}
+
+/// Refresh model metadata in the background so requests never walk the disk.
+pub fn start_scanner() {
+    if let Err(e) = std::thread::Builder::new()
+        .name("model-scanner".into())
+        .stack_size(128 * 1024)
+        .spawn(|| loop {
+            std::thread::sleep(Duration::from_secs(15));
+            rescan();
+        })
+    {
+        eprintln!("model scanner failed to start: {}", e);
+    }
 }

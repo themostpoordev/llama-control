@@ -1,6 +1,6 @@
 <script>
   import {
-    Download, FileText, FolderOpen, LoaderCircle, RotateCcw, Trash2, Upload
+    Check, Download, FolderOpen, LoaderCircle, RotateCcw, Trash2, Upload
   } from '@lucide/svelte'
   import { app } from '../lib/state.svelte.js'
   import { baseName, shortPath } from '../lib/format.js'
@@ -9,7 +9,7 @@
   const LABELS = {
     config: {
       name: 'config.json',
-      desc: 'Active load and sampling config. Also saved as the profile for the selected model.',
+      desc: 'Active load and sampling config. Press Save to write changes to disk.',
     },
     profiles: {
       name: 'profiles.json',
@@ -27,6 +27,11 @@
   let profiles = $derived(Object.entries(app.profiles || {}))
   let presets = $derived(app.presets || [])
   let fileMap = $derived(Object.fromEntries((app.files || []).map((f) => [f.id, f])))
+  let selectedName = $derived(configName(app.config.model) || 'None')
+
+  function configName(path) {
+    return baseName(path).replace(/\.gguf$/i, '')
+  }
 
   function metaFor(id) {
     return app.files.find((f) => f.id === id) || null
@@ -86,6 +91,7 @@
     }
     if (id === 'presets') {
       if (!Array.isArray(data)) return 'presets.json must contain a JSON array.'
+      if (!data.length) return 'presets.json must contain at least one preset.'
       for (let i = 0; i < data.length; i++) {
         const p = data[i]
         if (!p || typeof p !== 'object' || Array.isArray(p)) return `Preset #${i + 1} must be a JSON object.`
@@ -142,23 +148,23 @@
     } finally { busy = '' }
   }
 
-  async function loadProfile(path) {
+  async function useProfile(path) {
     busy = `profile:${path}`
     try {
-      await app.loadProfile(path)
-      app.showAlert('ok', `Loaded config for ${baseName(path)}.`)
+      await app.applyProfileToSelected(path)
+      app.showAlert('ok', `Loaded config "${configName(path)}" for ${selectedName}. Press Save to store it.`)
     } catch (err) {
-      app.showAlert('err', `Could not load profile: ${err.message}`)
+      app.showAlert('err', `Could not apply config: ${err.message}`)
     } finally { busy = '' }
   }
 
   async function removeProfile(path) {
-    if (!confirm(`Delete the saved config for ${baseName(path)}?`)) return
+    if (!confirm(`Delete the saved config "${configName(path)}"?`)) return
     busy = `profile:${path}`
     try {
       await app.deleteProfile(path)
       await app.refreshFiles()
-      app.showAlert('ok', `Deleted saved config for ${baseName(path)}.`)
+      app.showAlert('ok', `Deleted saved config "${configName(path)}".`)
     } catch (err) {
       app.showAlert('err', `Could not delete profile: ${err.message}`)
     } finally { busy = '' }
@@ -166,8 +172,7 @@
 
   async function applyPreset(name) {
     if (!app.applyPreset(name)) return
-    app.setTab('sampling')
-    app.showAlert('ok', `Applied preset "${name}" to the current config.`)
+    app.showAlert('ok', `Applied preset "${name}" to ${selectedName}. Press Save to store it.`)
   }
 
   async function removePreset(name) {
@@ -184,6 +189,12 @@
   <div class="section-head">
     <h2 class="section-title">Config and Preset Files</h2>
     <span class="section-desc">Import, export, or reset the JSON files in the panel folder</span>
+  </div>
+
+  <div class="card-soft mb-3 flex flex-wrap items-center gap-2 px-3.5 py-2.5 text-[11.5px] t-muted">
+    <span>Selected model</span>
+    <span class="tag tag-blue font-mono">{selectedName}</span>
+    <span class="t-dim">Saved configs and sampling presets below apply to this model.</span>
   </div>
 
   <div class="grid gap-3">
@@ -227,14 +238,14 @@
   <div class="adv-group">
     <div class="flex flex-wrap items-baseline justify-between gap-2">
       <h3 class="group-title !mb-0 !border-b-0 !pb-0">Saved model configs</h3>
-      <span class="hint !mt-0">Load applies the profile and returns to Engine and GPU.</span>
+      <span class="hint !mt-0">Use loads the config for the selected model. Press Save to store it.</span>
     </div>
     <div class="mt-2">
       {#each profiles as [path, prof] (path)}
         <div class="file-list-row">
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-2">
-              <span class="break-words text-[12.5px] font-medium t-ink">{baseName(path)}</span>
+              <span class="break-words text-[12.5px] font-medium t-ink">{configName(path)}</span>
               {#if path === app.config.model}<span class="tag tag-blue">current</span>{/if}
             </div>
             <div class="mt-0.5 break-all font-mono text-[10.5px] t-dim">{shortPath(path)}</div>
@@ -247,10 +258,10 @@
             </div>
           </div>
           <div class="flex flex-none items-center gap-1.5">
-            <button class="btn btn-xs btn-blue" onclick={() => loadProfile(path)} disabled={busy === `profile:${path}`}>
-              <FolderOpen size={12} /> Load
+            <button class="btn btn-xs btn-blue" onclick={() => useProfile(path)} disabled={busy === `profile:${path}`} title={`Apply this config to ${selectedName}`} aria-label={`Use config ${configName(path)} on ${selectedName}`}>
+              <FolderOpen size={12} /> Use
             </button>
-            <button class="btn btn-xs btn-danger" onclick={() => removeProfile(path)} disabled={busy === `profile:${path}`} title="Delete this saved profile" aria-label={`Delete saved config for ${baseName(path)}`}>
+            <button class="btn btn-xs btn-danger" onclick={() => removeProfile(path)} disabled={busy === `profile:${path}`} title="Delete this saved config" aria-label={`Delete saved config ${configName(path)}`}>
               <Trash2 size={12} />
             </button>
           </div>
@@ -264,7 +275,7 @@
   <div class="adv-group">
     <div class="flex flex-wrap items-baseline justify-between gap-2">
       <h3 class="group-title !mb-0 !border-b-0 !pb-0">Sampling presets</h3>
-      <span class="hint !mt-0">Edit values or save new ones in the Sampling tab.</span>
+      <span class="hint !mt-0">Use loads the preset for the selected model. Press Save to store it.</span>
     </div>
     <div class="mt-2">
       {#each presets as p (p.name)}
@@ -279,8 +290,8 @@
             </div>
           </div>
           <div class="flex flex-none items-center gap-1.5">
-            <button class="btn btn-xs btn-blue" onclick={() => applyPreset(p.name)}>
-              <FileText size={12} /> Apply
+            <button class="btn btn-xs btn-blue" onclick={() => applyPreset(p.name)} title={`Apply preset "${p.name}" to ${selectedName}`} aria-label={`Use preset ${p.name} on ${selectedName}`}>
+              <Check size={12} /> Use
             </button>
             <button class="btn btn-xs btn-danger" onclick={() => removePreset(p.name)} disabled={busy === `preset:${p.name}`} title="Delete this preset" aria-label={`Delete preset ${p.name}`}>
               <Trash2 size={12} />

@@ -79,6 +79,6 @@
     {#if app.modelRoots && app.modelRoots.length > 1}
       <div class="truncate" title={app.modelRoots.slice(1).join(', ')}>+{app.modelRoots.length - 1} more folders via LLAMA_MODEL_DIRS</div>
     {/if}
-    <div class="mt-0.5">Auto-scan every few seconds. Supports GGUF folders, split shards, and models without mmproj.</div>
+    <div class="mt-0.5">Auto-scan runs in the background. Supports GGUF folders, split shards, and models without mmproj.</div>
   </div>
 </section>

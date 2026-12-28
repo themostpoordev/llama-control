@@ -1,5 +1,5 @@
 <script>
-  import { ExternalLink, Play, RotateCw, Square } from '@lucide/svelte'
+  import { ExternalLink, Play, RotateCcw, RotateCw, Save, Square } from '@lucide/svelte'
   import { app } from '../lib/state.svelte.js'
 </script>
 
@@ -12,7 +12,17 @@
     </div>
   </div>
   <div class="flex flex-wrap items-center gap-2">
-    {#if app.savingNote}<span class="mr-1 text-[11px] t-dim">{app.savingNote}</span>{/if}
+    {#if app.dirty}
+      <span class="mr-1 text-[11px] t-warn">Unsaved changes</span>
+      <button class="btn btn-xs btn-ghost" onclick={() => app.discardChanges()} title="Discard unsaved changes">
+        <RotateCcw size={12} /> Discard
+      </button>
+    {:else if app.savingNote}
+      <span class="mr-1 text-[11px] t-dim">{app.savingNote}</span>
+    {/if}
+    <button class="btn btn-blue" onclick={() => app.saveConfigNow()} disabled={!app.dirty || app.savingNote === 'Saving...'} title="Save config and profile (Ctrl+S)">
+      <Save size={13} /> {app.savingNote === 'Saving...' ? 'Saving...' : 'Save'}
+    </button>
     <button class="btn btn-primary" onclick={() => app.startEngine()} disabled={app.busyUpdate}>
       {#if app.status === 'running' || app.status === 'starting'}<RotateCw size={14} /> Reload{:else}<Play size={14} /> Load and run{/if}
     </button>

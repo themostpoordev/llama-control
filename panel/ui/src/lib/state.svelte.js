@@ -43,6 +43,8 @@ export class ControlState {
   _saveTimer = null
   _noteTimer = null
   _timers = []
+  dirty = $state(false)
+  _saved = null
   _es = null
   _prevUpdateRunning = false
   _prevEngineStatus = null
@@ -148,26 +150,35 @@ export class ControlState {
   }
 
   scheduleSave() {
-    this.savingNote = 'Saving...'
-    clearTimeout(this._saveTimer)
-    this._saveTimer = setTimeout(() => this.saveConfigNow(), 450)
+    this.dirty = true
+    this.savingNote = 'Unsaved changes'
   }
 
-  async saveConfigNow(silent = false) {
-    if (!silent) this.savingNote = 'Saving...'
+  async saveConfigNow() {
+    if (!this.dirty) return
+    this.savingNote = 'Saving...'
     try {
       await api.saveConfig(this.config)
+      this.dirty = false
+      this._saved = normalizeClient({ ...this.config })
       if (this.config.model) {
         this.profiles = { ...this.profiles, [this.config.model]: { ...this.config } }
       }
-      if (!silent) {
-        this.savingNote = 'Saved'
-        clearTimeout(this._noteTimer)
-        this._noteTimer = setTimeout(() => { if (this.savingNote === 'Saved') this.savingNote = '' }, 1800)
-      }
-    } catch {
-      if (!silent) this.savingNote = 'Save failed'
+      this.savingNote = 'Saved'
+      clearTimeout(this._noteTimer)
+      this._noteTimer = setTimeout(() => { if (this.savingNote === 'Saved') this.savingNote = '' }, 1800)
+    } catch (e) {
+      this.savingNote = 'Save failed'
+      this.showAlert('err', 'Could not save config: ' + e.message)
     }
+  }
+
+  discardChanges() {
+    if (!this._saved) return
+    this.config = normalizeClient({ ...this._saved })
+    this.dirty = false
+    this.savingNote = ''
+    this.showAlert('ok', 'Discarded unsaved changes.')
   }
 
   syncPreset() {
@@ -196,19 +207,24 @@ export class ControlState {
 
   // ---------------- models ----------------
   async selectModel(m) {
-    clearTimeout(this._saveTimer)
-    await this.saveConfigNow(true)
+    if (this.modelChosen && m.path === this.config.model) return
+    if (this.dirty && !confirm(`Discard unsaved changes for ${baseName(this.config.model)}?`)) return
     const prof = this.profiles[m.path]
     if (prof) {
       this.config = normalizeClient(prof)
     } else {
       this.config = defaultConfigForModel(m)
     }
+    this.dirty = false
+    this.savingNote = ''
+    this._saved = normalizeClient({ ...this.config })
     this.modelChosen = true
-    this.scheduleSave()
   }
 
   changeModel() {
+    if (this.dirty && !confirm('Discard unsaved changes and return to model selection?')) return
+    this.dirty = false
+    this.savingNote = ''
     this.modelChosen = false
   }
 
@@ -229,7 +245,12 @@ export class ControlState {
 
   async importFile(id, data) {
     const r = await api.saveFile(id, data)
-    if (r.config) this.config = normalizeClient(r.config)
+    if (r.config) {
+      this.config = normalizeClient(r.config)
+      this.dirty = false
+      this.savingNote = ''
+      this._saved = normalizeClient({ ...this.config })
+    }
     if (r.profiles) this.profiles = r.profiles
     if (r.presets) this.presets = r.presets
     await this.pollState()
@@ -239,7 +260,12 @@ export class ControlState {
 
   async resetFile(id) {
     const r = await api.resetFile(id)
-    if (r.config) this.config = normalizeClient(r.config)
+    if (r.config) {
+      this.config = normalizeClient(r.config)
+      this.dirty = false
+      this.savingNote = ''
+      this._saved = normalizeClient({ ...this.config })
+    }
     if (r.profiles) this.profiles = r.profiles
     if (r.presets) this.presets = r.presets
     await this.pollState()
@@ -247,15 +273,20 @@ export class ControlState {
     return r
   }
 
-  async loadProfile(path) {
+  async applyProfileToSelected(path) {
     const prof = this.profiles[path]
     if (!prof) throw new Error('Profile not found')
-    clearTimeout(this._saveTimer)
-    this.config = normalizeClient({ ...prof, model: path })
-    this.modelChosen = true
+    const keep = {
+      model: this.config.model,
+      mmproj: this.config.mmproj,
+      mmproj_offload: this.config.mmproj_offload,
+      draft_model: this.config.draft_model,
+      spec_type: this.config.spec_type,
+    }
+    this.config = normalizeClient({ ...prof, ...keep })
+    this.dirty = true
+    this.savingNote = 'Unsaved changes'
     this.activeTab = 'engine'
-    await this.saveConfigNow(true)
-    await this.pollState()
   }
 
   async deleteProfile(path) {
@@ -339,6 +370,11 @@ export class ControlState {
     this.logName = 'server'
     try {
       await api.startEngine(this.config)
+      this.dirty = false
+      this._saved = normalizeClient({ ...this.config })
+      if (this.config.model) {
+        this.profiles = { ...this.profiles, [this.config.model]: { ...this.config } }
+      }
       this.showAlert('warn', 'Loading model... See the log below.')
       this.pollState()
     } catch (e) {
@@ -417,6 +453,7 @@ export class ControlState {
         this.hardware = data.hardware || {}
         this.update = data.update || {}
         this.config = normalizeClient(data.config || {})
+        this._saved = normalizeClient({ ...this.config })
         this.loaded = true
         this.pollLog(true)
       } else {

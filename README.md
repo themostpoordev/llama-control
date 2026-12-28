@@ -17,7 +17,8 @@ English | [ไทย](./README-TH.md)
 - Shows live logs for llama-server and for engine updates.
 - Checks the installed engine commit against llama.cpp master. The update dialog lists commits, changed files, and patches from GitHub. Pressing update runs `update-llama.sh` inside the panel.
 - Starts with a model picker, then opens the full config in tabs: Engine & GPU, Draft, Sampling, Advanced, and Config & Presets.
-- The Config & Presets tab downloads, imports, and resets config.json, profiles.json, and presets.json, and lists saved model profiles and sampling presets with load, apply, and delete actions.
+- Config edits stay in memory until Save (Ctrl+S). Discard restores the last saved config, and switching models with unsaved changes asks first, so profiles are not overwritten silently.
+- The Config & Presets tab downloads, imports, and resets config.json, profiles.json, and presets.json. It lists saved configs and sampling presets; Use loads one for the selected model, Save stores it, and the trash button deletes an entry.
 - Exposes engine, MoE, draft, sampler, DRY, XTC, Mirostat, dynamic temperature, adaptive-p, RoPE, YaRN, and memory options in clearly separated sections. An extra arguments field accepts any other llama-server flag.
 - Watches the browser connection. Closing the UI stops llama-server and the panel after about 12 seconds. Minimizing the window keeps everything running. An update already in progress is allowed to finish first.
 - Includes a desktop launcher that opens the UI in a Chrome app window.
@@ -135,6 +136,8 @@ These numbers came from one prompt and seed, 256 generated tokens, three runs on
 The local build used CUDA 13.5.1, `sm_86-real`, and `-march=native`. These runs happened on the `7635c1f` build. The engine is now on `fb64e15` and has not been measured again. Decode speed is limited by memory bandwidth, so generation speed changed little. Prompt evaluation improved more.
 
 The test config used context 131072, GPU layers 99, Flash Attention on, unified KV, f16 KV cache, 8 threads, batch 256 and ubatch 128, one slot, reasoning effort `xhigh`, temperature 0.7, top-k 40, top-p 0.95, min-p 0, repeat penalty 1.05, and draft-dflash with `DFlash2-Muse-Glimmer-1.5-30B-LowVRAM-L3.gguf` at n-max 4.
+
+Panel measurements on the same machine: starting the panel to accepting connections took about 9 ms, the first `/api/state` request took about 0.7 ms, warm state polls over one kept-alive connection averaged about 0.1 ms, and the idle panel process used about 3.3 MB RSS with the browser connected. Configs, profiles, presets, and model metadata stay in memory and refresh in the background.
 
 ## Credits
 

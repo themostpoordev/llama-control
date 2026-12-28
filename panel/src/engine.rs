@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -15,6 +15,11 @@ use crate::paths;
 
 static ENGINE_CHILD: Mutex<Option<Child>> = Mutex::new(None);
 static HW_CACHE: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+static LOCAL_COMMIT: Mutex<Option<(u64, u64, Option<String>)>> = Mutex::new(None);
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 pub fn now_secs() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
@@ -193,9 +198,9 @@ fn find_engine_pids(scan_all: bool) -> Vec<u32> {
 pub fn engine_http_ok() -> bool {
     let addr = format!("{}:{}", paths::ENGINE_HOST, paths::ENGINE_PORT);
     let sock = match addr.parse() { Ok(a) => a, Err(_) => return false };
-    if let Ok(mut st) = TcpStream::connect_timeout(&sock, Duration::from_millis(800)) {
-        let _ = st.set_read_timeout(Some(Duration::from_millis(900)));
-        let _ = st.set_write_timeout(Some(Duration::from_millis(500)));
+    if let Ok(mut st) = TcpStream::connect_timeout(&sock, Duration::from_millis(150)) {
+        let _ = st.set_read_timeout(Some(Duration::from_millis(250)));
+        let _ = st.set_write_timeout(Some(Duration::from_millis(100)));
         let req = "GET /v1/models HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n";
         if st.write_all(req.as_bytes()).is_ok() {
             let mut buf = [0u8; 128];
@@ -265,7 +270,7 @@ pub fn engine_status_json() -> String {
 pub fn start_engine(body: &J) -> Result<String, String> {
     let cfg = Config::from_body(body);
     let _ = fs::create_dir_all(paths::logs_dir());
-    let cfg = crate::config::save_config(&cfg);
+    let cfg = crate::config::save_config(&cfg)?;
     if !Path::new(&cfg.model).is_file() { return Err(format!("Model file not found: {}", cfg.model)); }
     if !cfg.mmproj.is_empty() && !Path::new(&cfg.mmproj).is_file() { return Err(format!("mmproj file not found: {}", cfg.mmproj)); }
     if cfg.spec_type != "none" && !cfg.draft_model.is_empty() && !Path::new(&cfg.draft_model).is_file() {
@@ -308,17 +313,34 @@ pub fn start_engine(body: &J) -> Result<String, String> {
 }
 
 /// Commit hash embedded in the currently installed llama-server binary.
+/// Cached by binary mtime and size so update checks do not spawn it each time.
 pub fn local_engine_commit() -> Option<String> {
-    let out = Command::new(paths::server_bin())
+    let bin = paths::server_bin();
+    let meta = fs::metadata(&bin).ok()?;
+    let len = meta.len();
+    let mtime = meta.modified().ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    {
+        let g = lock(&LOCAL_COMMIT);
+        if let Some((mt, ln, value)) = g.as_ref() {
+            if *mt == mtime && *ln == len { return value.clone(); }
+        }
+    }
+    let out = Command::new(&bin)
         .arg("--version")
         .env("LD_LIBRARY_PATH", paths::runtime_dir())
-        .output().ok()?;
-    let mut s = String::from_utf8_lossy(&out.stdout).to_string();
-    s.push_str(&String::from_utf8_lossy(&out.stderr));
-    let idx = s.find("commit ")?;
-    let rest = &s[idx + 7..];
-    let hex: String = rest.chars().take_while(|c| c.is_ascii_hexdigit()).collect();
-    if hex.is_empty() { None } else { Some(hex) }
+        .output().ok();
+    let commit = out.and_then(|o| {
+        let mut s = String::from_utf8_lossy(&o.stdout).into_owned();
+        s.push_str(&String::from_utf8_lossy(&o.stderr));
+        let idx = s.find("commit ")?;
+        let hex: String = s[idx + 7..].chars().take_while(|c| c.is_ascii_hexdigit()).collect();
+        if hex.is_empty() { None } else { Some(hex) }
+    });
+    *lock(&LOCAL_COMMIT) = Some((mtime, len, commit.clone()));
+    commit
 }
 
 /// Compute (total_gb, used_gb, available_gb) from /proc/meminfo kB values.
@@ -331,28 +353,25 @@ fn calc_ram_gb(total_kb: f64, free_kb: f64, buffers_kb: f64, cached_kb: f64, sre
     (total, used, avail)
 }
 
-pub fn hw_json() -> String {
-    if let Ok(g) = HW_CACHE.lock() {
-        if let Some((t, body)) = g.as_ref() {
-            if t.elapsed() < Duration::from_secs(4) { return body.clone(); }
-        }
-    }
+fn build_hw_json(with_gpu: bool) -> String {
     let mut gpu_json = "null".to_string();
-    if let Ok(out) = Command::new("nvidia-smi")
-        .args(["--query-gpu=name,memory.total,memory.used,temperature.gpu,utilization.gpu", "--format=csv,noheader,nounits"])
-        .output()
-    {
-        if out.status.success() {
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            if let Some(line) = stdout.lines().next() {
-                let parts: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
-                if parts.len() >= 5 {
-                    let total = parts[1].parse::<f64>().unwrap_or(0.0);
-                    let used = parts[2].parse::<f64>().unwrap_or(0.0);
-                    gpu_json = format!(
-                        "{{\"name\":{},\"vram_total_mib\":{},\"vram_used_mib\":{},\"temp_c\":{},\"util_pct\":{}}}",
-                        esc(parts[0]), total, used, esc(parts[3]), esc(parts[4])
-                    );
+    if with_gpu {
+        if let Ok(out) = Command::new("nvidia-smi")
+            .args(["--query-gpu=name,memory.total,memory.used,temperature.gpu,utilization.gpu", "--format=csv,noheader,nounits"])
+            .output()
+        {
+            if out.status.success() {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                if let Some(line) = stdout.lines().next() {
+                    let parts: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
+                    if parts.len() >= 5 {
+                        let total = parts[1].parse::<f64>().unwrap_or(0.0);
+                        let used = parts[2].parse::<f64>().unwrap_or(0.0);
+                        gpu_json = format!(
+                            "{{\"name\":{},\"vram_total_mib\":{},\"vram_used_mib\":{},\"temp_c\":{},\"util_pct\":{}}}",
+                            esc(parts[0]), total, used, esc(parts[3]), esc(parts[4])
+                        );
+                    }
                 }
             }
         }
@@ -376,12 +395,43 @@ pub fn hw_json() -> String {
     }
     let (total_gb, used_gb, avail_gb) = calc_ram_gb(total_kb, free_kb, buffers_kb, cached_kb, sreclaim_kb, avail_kb);
     let threads = thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
-    let body = format!(
+    format!(
         "{{\"gpu\":{},\"ram\":{{\"total_gb\":{},\"used_gb\":{},\"available_gb\":{}}},\"cpu_threads\":{}}}",
         gpu_json, total_gb, used_gb, avail_gb, threads
-    );
-    if let Ok(mut g) = HW_CACHE.lock() { *g = Some((Instant::now(), body.clone())); }
+    )
+}
+
+pub fn refresh_hw() -> String {
+    let body = build_hw_json(true);
+    *lock(&HW_CACHE) = Some((Instant::now(), body.clone()));
     body
+}
+
+/// Return cached hardware data; never spawn nvidia-smi on the request path.
+pub fn hw_json() -> String {
+    {
+        let g = lock(&HW_CACHE);
+        if let Some((t, body)) = g.as_ref() {
+            if t.elapsed() < Duration::from_secs(15) { return body.clone(); }
+        }
+    }
+    let body = build_hw_json(false);
+    *lock(&HW_CACHE) = Some((Instant::now(), body.clone()));
+    body
+}
+
+/// Refresh GPU and RAM statistics in the background so state polls stay fast.
+pub fn start_hw_sampler() {
+    if let Err(e) = thread::Builder::new()
+        .name("hw-sampler".into())
+        .stack_size(128 * 1024)
+        .spawn(|| loop {
+            refresh_hw();
+            thread::sleep(Duration::from_secs(4));
+        })
+    {
+        eprintln!("hardware sampler failed to start: {}", e);
+    }
 }
 
 #[cfg(test)]

@@ -52,10 +52,13 @@ impl J {
 struct Parser<'a> {
     b: &'a [u8],
     i: usize,
+    depth: usize,
 }
 
+const MAX_DEPTH: usize = 64;
+
 impl<'a> Parser<'a> {
-    fn new(s: &'a [u8]) -> Self { Parser { b: s, i: 0 } }
+    fn new(s: &'a [u8]) -> Self { Parser { b: s, i: 0, depth: 0 } }
     fn skip_ws(&mut self) {
         while self.i < self.b.len() && matches!(self.b[self.i], b' ' | b'\t' | b'\n' | b'\r') {
             self.i += 1;
@@ -76,6 +79,8 @@ impl<'a> Parser<'a> {
         }
     }
     fn parse_obj(&mut self) -> Option<J> {
+        if self.depth >= MAX_DEPTH { return None; }
+        self.depth += 1;
         self.i += 1;
         let mut items = Vec::new();
         loop {
@@ -93,9 +98,12 @@ impl<'a> Parser<'a> {
             if self.i < self.b.len() && self.b[self.i] == b'}' { self.i += 1; break; }
             return None;
         }
+        self.depth -= 1;
         Some(J::Obj(items))
     }
     fn parse_arr(&mut self) -> Option<J> {
+        if self.depth >= MAX_DEPTH { return None; }
+        self.depth += 1;
         self.i += 1;
         let mut items = Vec::new();
         loop {
@@ -109,6 +117,7 @@ impl<'a> Parser<'a> {
             if self.i < self.b.len() && self.b[self.i] == b']' { self.i += 1; break; }
             return None;
         }
+        self.depth -= 1;
         Some(J::Arr(items))
     }
     fn parse_str(&mut self) -> Option<String> {
@@ -220,5 +229,12 @@ mod tests {
     #[test]
     fn escapes_control_chars() {
         assert_eq!(esc("a\nb\"c"), "\"a\\nb\\\"c\"");
+    }
+
+    #[test]
+    fn rejects_deep_nesting() {
+        let deep = format!("{}1{}", "[".repeat(MAX_DEPTH + 2), "]".repeat(MAX_DEPTH + 2));
+        assert!(parse_json(&deep).is_none());
+        assert!(parse_json("[[[]]]").is_some());
     }
 }

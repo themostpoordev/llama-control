@@ -63,6 +63,6 @@
     {#if app.modelRoots && app.modelRoots.length > 1}
       <div class="truncate" title={app.modelRoots.slice(1).join(', ')}>+{app.modelRoots.length - 1} more folders via LLAMA_MODEL_DIRS</div>
     {/if}
-    <div>Auto-scan · GGUF, split shards, optional mmproj</div>
+    <div>Background auto-scan · GGUF, split shards, optional mmproj</div>
   </div>
 </aside>

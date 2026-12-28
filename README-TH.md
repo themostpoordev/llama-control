@@ -17,7 +17,8 @@
 - ดู log ของ llama-server และ log ของการอัปเดตแบบสด
 - เทียบ commit ของ engine ที่ติดตั้งอยู่กับ master ของ llama.cpp แล้วเปิดหน้าต่างรายละเอียดที่แสดง commit, ไฟล์ที่เปลี่ยน และ patch จาก GitHub กดอัปเดตแล้วจะรัน `update-llama.sh` ในแผงนี้เลย
 - เปิดมาก่อนด้วยหน้าเลือกโมเดล แล้วค่อยแสดง config เป็นแท็บ Engine & GPU, Draft, Sampling, Advanced และ Config & Presets
-- แท็บ Config & Presets ใช้ download, import และ reset ไฟล์ config.json, profiles.json, presets.json พร้อมรายการ saved profile ของแต่ละโมเดลและ sampling preset ที่ load, apply และ delete ได้
+- ค่า config ที่แก้จะยังอยู่ในหน่วยความจำจนกว่าจะกด Save (Ctrl+S) กด Discard เพื่อย้อนกลับค่าเดิม และถ้าเปลี่ยนโมเดลระหว่างยังไม่เซฟจะมีคำถามก่อน จึงไม่เขียน profile ทับเงียบ ๆ
+- แท็บ Config & Presets ใช้ download, import และ reset ไฟล์ config.json, profiles.json, presets.json พร้อมรายการ saved config และ sampling preset ที่กด Use เพื่อใช้กับโมเดลที่เลือก แล้วกด Save เพื่อบันทึก หรือลบรายการนั้น
 - ตั้งค่า engine, MoE, draft, sampler, DRY, XTC, Mirostat, dynamic temperature, adaptive-p, RoPE, YaRN และหน่วยความจำ แยกหัวข้อชัดเจน และมีช่อง extra arguments ใส่ flag อื่นของ llama-server ได้ทุกตัว
 - คอยดูการเชื่อมต่อจากหน้าเว็บ ปิดหน้าต่างแล้ว llama-server กับ panel จะหยุดเองในประมาณ 12 วินาที ถ้าย่อหน้าต่างไว้จะยังรันต่อ ถ้ากำลังอัปเดตอยู่จะรอให้เสร็จก่อน
 - มีไฟล์ launcher สำหรับหน้าเดสก์ท็อป เปิด UI ในหน้าต่าง Chrome
@@ -135,6 +136,8 @@ UI ของ panel อยู่ที่ `http://127.0.0.1:8090` หลังโ
 ตัว build ใช้ CUDA 13.5.1, `sm_86-real` และ `-march=native` ตัวเลขชุดนี้วัดตอน build `7635c1f` ตอนนี้ engine อยู่ที่ `fb64e15` ยังไม่ได้วัดซ้ำ ความเร็ว decode ติด memory bandwidth ความเร็วจึงต่างกันไม่มาก ส่วน prompt eval ดีขึ้นกว่า
 
 ค่าในรอบวัดคือ context 131072, GPU layers 99, Flash Attention on, unified KV, KV f16, threads 8, batch 256, ubatch 128, หนึ่ง slot, reasoning effort `xhigh`, temperature 0.7, top-k 40, top-p 0.95, min-p 0, repeat penalty 1.05 และ draft-dflash กับ `DFlash2-Muse-Glimmer-1.5-30B-LowVRAM-L3.gguf` ที่ n-max 4
+
+ค่าที่วัดของ panel บนเครื่องเดียวกัน: ตั้งแต่เริ่มโปรแกรมจนรับ connection ได้ประมาณ 9 ms, คำขอ `/api/state` ครั้งแรกประมาณ 0.7 ms, หลังอุ่นเครื่องคำขอ `/api/state` บน connection เดิมเฉลี่ยประมาณ 0.1 ms และตอน idle panel ใช้ RAM ประมาณ 3.3 MB RSS ขณะเปิดหน้าเว็บไว้ config, profile, preset และ metadata ของโมเดลเก็บในหน่วยความจำและอัปเดตอยู่เบื้องหลัง
 
 ## เครดิต
 

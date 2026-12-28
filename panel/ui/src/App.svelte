@@ -14,6 +14,11 @@
   onDestroy(() => app.destroy())
 
   function onKeydown(e) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault()
+      if (app.dirty) app.saveConfigNow()
+      return
+    }
     if (e.key === 'Escape' && app.showChanges) app.closeChanges()
   }
 </script>

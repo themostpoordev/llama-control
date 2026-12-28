@@ -9,6 +9,7 @@ URL="http://127.0.0.1:$PORT"
 LOG_DIR="$DIR/logs"
 ICON="$DIR/assets/llama-muse.svg"
 mkdir -p "$LOG_DIR"
+export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
 
 panel_up() { curl -fsS --max-time 1 "$URL/api/ping" >/dev/null 2>&1; }
 

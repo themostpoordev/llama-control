@@ -1,6 +1,8 @@
 //! Configuration model, per-model profiles and sampling presets.
 use std::fs;
-use std::sync::Mutex;
+use std::io;
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
 
 use crate::json::{esc, parse_json, J};
 use crate::paths;
@@ -84,7 +86,6 @@ pub struct Config {
     pub reasoning_preserve: bool,
 }
 
-static CONFIG_LOCK: Mutex<()> = Mutex::new(());
 
 impl Config {
     pub fn defaults() -> Config {
@@ -296,19 +297,41 @@ impl Config {
     }
 }
 
-pub fn load_config() -> Config {
+#[derive(Default)]
+struct ConfigStore {
+    config: Option<(Config, String)>,
+    profiles: Option<(Vec<(String, Config)>, String)>,
+}
+
+static STORE: Mutex<ConfigStore> = Mutex::new(ConfigStore { config: None, profiles: None });
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn write_atomic(path: &Path, body: &str) -> io::Result<()> {
+    if let Some(dir) = path.parent() { fs::create_dir_all(dir)?; }
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, body)?;
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(())
+}
+
+fn read_config_disk() -> Config {
     if let Ok(text) = fs::read_to_string(paths::config_file()) {
-        if let Some(j) = parse_json(&text) {
-            return Config::normalize(&j);
-        }
+        if let Some(j) = parse_json(&text) { return Config::normalize(&j); }
     }
     Config::defaults()
 }
 
-fn load_profiles_inner() -> Vec<(String, Config)> {
+fn read_profiles_disk() -> Vec<(String, Config)> {
     let mut out: Vec<(String, Config)> = Vec::new();
     if let Ok(text) = fs::read_to_string(paths::profiles_file()) {
         if let Some(J::Obj(items)) = parse_json(&text) {
+            out.reserve(items.len());
             for (k, v) in items {
                 out.push((k, Config::normalize(&v)));
             }
@@ -317,60 +340,106 @@ fn load_profiles_inner() -> Vec<(String, Config)> {
     out
 }
 
-fn write_profiles(items: &[(String, Config)]) {
-    let _ = fs::create_dir_all(paths::panel_dir());
-    let body = format!(
-        "{{{}}}",
-        items.iter().map(|(k, v)| format!("{}:{}", esc(k), v.to_json())).collect::<Vec<_>>().join(",")
-    );
-    let _ = fs::write(paths::profiles_file(), body);
+fn serialize_profiles(items: &[(String, Config)]) -> String {
+    let mut out = String::with_capacity(items.len() * 1024 + 2);
+    out.push('{');
+    for (i, (k, v)) in items.iter().enumerate() {
+        if i > 0 { out.push(','); }
+        out.push_str(&esc(k));
+        out.push(':');
+        out.push_str(&v.to_json());
+    }
+    out.push('}');
+    out
+}
+
+fn ensure_config(st: &mut ConfigStore) {
+    if st.config.is_none() {
+        let cfg = read_config_disk();
+        let json = cfg.to_json();
+        st.config = Some((cfg, json));
+    }
+}
+
+fn ensure_profiles(st: &mut ConfigStore) {
+    if st.profiles.is_none() {
+        let items = read_profiles_disk();
+        let json = serialize_profiles(&items);
+        st.profiles = Some((items, json));
+    }
+}
+
+pub fn config_json() -> String {
+    let mut st = lock(&STORE);
+    ensure_config(&mut st);
+    match st.config.as_ref() {
+        Some((_, json)) => json.clone(),
+        None => String::new(),
+    }
 }
 
 /// Save active config and remember it as the profile for its model.
-pub fn save_config(cfg: &Config) -> Config {
-    let _guard = CONFIG_LOCK.lock();
-    let _ = fs::create_dir_all(paths::panel_dir());
-    let cfg = Config::normalize(&parse_json(&cfg.to_json()).unwrap_or(J::Null));
-    let _ = fs::write(paths::config_file(), cfg.to_json());
+pub fn save_config(cfg: &Config) -> Result<Config, String> {
+    let mut st = lock(&STORE);
+    let cfg = cfg.clone();
+    let cfg_json = cfg.to_json();
+    write_atomic(&paths::config_file(), &cfg_json)
+        .map_err(|e| format!("Could not write config.json: {}", e))?;
+    st.config = Some((cfg.clone(), cfg_json));
     if !cfg.model.is_empty() {
-        let mut profiles = load_profiles_inner();
-        if let Some(item) = profiles.iter_mut().find(|(k, _)| k == &cfg.model) {
+        ensure_profiles(&mut st);
+        let mut next = match st.profiles.as_ref() {
+            Some((items, _)) => items.clone(),
+            None => Vec::new(),
+        };
+        if let Some(item) = next.iter_mut().find(|(k, _)| k == &cfg.model) {
             item.1 = cfg.clone();
         } else {
-            profiles.push((cfg.model.clone(), cfg.clone()));
+            next.push((cfg.model.clone(), cfg.clone()));
         }
-        write_profiles(&profiles);
+        let profiles_json = serialize_profiles(&next);
+        write_atomic(&paths::profiles_file(), &profiles_json)
+            .map_err(|e| format!("Could not write profiles.json: {}", e))?;
+        st.profiles = Some((next, profiles_json));
     }
-    cfg
+    Ok(cfg)
 }
 
 /// Seed profiles file from the active config on startup.
 pub fn seed_profiles() {
-    let _guard = CONFIG_LOCK.lock();
+    let mut st = lock(&STORE);
     if paths::profiles_file().exists() { return; }
-    let cfg = load_config();
-    if !cfg.model.is_empty() {
-        write_profiles(&[(cfg.model.clone(), cfg)]);
+    ensure_config(&mut st);
+    let cfg = match st.config.as_ref() {
+        Some((cfg, _)) => cfg.clone(),
+        None => return,
+    };
+    if cfg.model.is_empty() { return; }
+    let items = vec![(cfg.model.clone(), cfg)];
+    let json = serialize_profiles(&items);
+    match write_atomic(&paths::profiles_file(), &json) {
+        Ok(()) => { st.profiles = Some((items, json)); }
+        Err(e) => eprintln!("failed to seed profiles.json: {}", e),
     }
 }
 
 pub fn profiles_json() -> String {
-    let profiles = load_profiles_inner();
-    format!(
-        "{{{}}}",
-        profiles.iter().map(|(k, v)| format!("{}:{}", esc(k), v.to_json())).collect::<Vec<_>>().join(",")
-    )
+    let mut st = lock(&STORE);
+    ensure_profiles(&mut st);
+    match st.profiles.as_ref() {
+        Some((_, json)) => json.clone(),
+        None => "{}".into(),
+    }
 }
 
 /// Replace the saved profile map after normalizing every config.
 pub fn replace_profiles(items: Vec<(String, Config)>) -> Result<usize, String> {
-    let _guard = CONFIG_LOCK.lock();
-    let mut clean: Vec<(String, Config)> = Vec::new();
+    let mut st = lock(&STORE);
+    let mut clean: Vec<(String, Config)> = Vec::with_capacity(items.len());
     for (k, v) in items {
         let key = k.trim().to_string();
         if key.is_empty() { continue; }
-        let parsed = parse_json(&v.to_json()).unwrap_or(J::Null);
-        let mut cfg = Config::normalize(&parsed);
+        let mut cfg = v;
         cfg.model = key.clone();
         if let Some(existing) = clean.iter_mut().find(|(ek, _)| ek == &key) {
             existing.1 = cfg;
@@ -378,21 +447,33 @@ pub fn replace_profiles(items: Vec<(String, Config)>) -> Result<usize, String> {
             clean.push((key, cfg));
         }
     }
-    write_profiles(&clean);
-    Ok(clean.len())
+    let profiles_json = serialize_profiles(&clean);
+    write_atomic(&paths::profiles_file(), &profiles_json)
+        .map_err(|e| format!("Could not write profiles.json: {}", e))?;
+    let n = clean.len();
+    st.profiles = Some((clean, profiles_json));
+    Ok(n)
 }
 
 /// Reset saved profiles to the single active model config.
-pub fn reset_profiles() -> usize {
-    let _guard = CONFIG_LOCK.lock();
-    let cfg = load_config();
-    if cfg.model.is_empty() {
-        write_profiles(&[]);
-        0
+pub fn reset_profiles() -> Result<usize, String> {
+    let mut st = lock(&STORE);
+    ensure_config(&mut st);
+    let cfg = match st.config.as_ref() {
+        Some((cfg, _)) => cfg.clone(),
+        None => return Err("Config is unavailable".into()),
+    };
+    let items = if cfg.model.is_empty() {
+        Vec::new()
     } else {
-        write_profiles(&[(cfg.model.clone(), cfg)]);
-        1
-    }
+        vec![(cfg.model.clone(), cfg)]
+    };
+    let json = serialize_profiles(&items);
+    write_atomic(&paths::profiles_file(), &json)
+        .map_err(|e| format!("Could not write profiles.json: {}", e))?;
+    let n = items.len();
+    st.profiles = Some((items, json));
+    Ok(n)
 }
 
 // ---------------------------------------------------------------- presets
@@ -424,19 +505,21 @@ pub fn default_presets() -> Vec<Preset> {
     ]
 }
 
-fn write_presets(items: &[Preset]) {
-    let _ = fs::create_dir_all(paths::panel_dir());
-    let body = format!(
-        "[{}]",
-        items.iter().map(|p| p.to_json()).collect::<Vec<_>>().join(",")
-    );
-    let _ = fs::write(paths::presets_file(), body);
+fn serialize_presets(items: &[Preset]) -> String {
+    let mut out = String::with_capacity(items.len() * 128 + 2);
+    out.push('[');
+    for (i, p) in items.iter().enumerate() {
+        if i > 0 { out.push(','); }
+        out.push_str(&p.to_json());
+    }
+    out.push(']');
+    out
 }
 
-pub fn load_presets() -> Vec<Preset> {
+fn read_presets_disk() -> Vec<Preset> {
     if let Ok(text) = fs::read_to_string(paths::presets_file()) {
         if let Some(J::Arr(arr)) = parse_json(&text) {
-            let mut out = Vec::new();
+            let mut out = Vec::with_capacity(arr.len());
             for item in arr {
                 let name = item.get("name").and_then(|v| v.as_str()).unwrap_or_default().trim().to_string();
                 if name.is_empty() || name == "__custom__" { continue; }
@@ -449,47 +532,91 @@ pub fn load_presets() -> Vec<Preset> {
                     repeat_penalty: item.get("repeat_penalty").and_then(|v| v.as_f64()).unwrap_or(1.05),
                 });
             }
-            if !out.is_empty() { return out; }
+            return out;
         }
     }
-    let defaults = default_presets();
-    write_presets(&defaults);
-    defaults
+    Vec::new()
+}
+
+struct PresetStore {
+    items: Option<(Vec<Preset>, String)>,
+}
+
+static PRESETS_STORE: Mutex<PresetStore> = Mutex::new(PresetStore { items: None });
+
+fn ensure_presets(st: &mut PresetStore) {
+    if st.items.is_some() { return; }
+    let mut items = read_presets_disk();
+    let mut write_defaults = false;
+    if items.is_empty() {
+        items = default_presets();
+        write_defaults = true;
+    }
+    let json = serialize_presets(&items);
+    if write_defaults {
+        if let Err(e) = write_atomic(&paths::presets_file(), &json) {
+            eprintln!("failed to write default presets.json: {}", e);
+        }
+    }
+    st.items = Some((items, json));
 }
 
 pub fn presets_json() -> String {
-    let items = load_presets();
-    format!("[{}]", items.iter().map(|p| p.to_json()).collect::<Vec<_>>().join(","))
+    let mut st = lock(&PRESETS_STORE);
+    ensure_presets(&mut st);
+    match st.items.as_ref() {
+        Some((_, json)) => json.clone(),
+        None => "[]".into(),
+    }
 }
 
 pub fn save_preset(name: &str, temperature: f64, top_p: f64, top_k: i64, min_p: f64, repeat_penalty: f64) -> Result<(), String> {
     let name = name.trim();
     if name.is_empty() || name.len() > 60 { return Err("Preset name must be 1-60 characters".into()); }
     if name == "__custom__" { return Err("The name '__custom__' is reserved".into()); }
-    let mut items = load_presets();
+    let mut st = lock(&PRESETS_STORE);
+    ensure_presets(&mut st);
+    let mut items = match st.items.as_ref() {
+        Some((items, _)) => items.clone(),
+        None => Vec::new(),
+    };
     let preset = Preset { name: name.to_string(), temperature, top_p, top_k, min_p, repeat_penalty };
     if let Some(existing) = items.iter_mut().find(|p| p.name == name) {
         *existing = preset;
     } else {
         items.push(preset);
     }
-    write_presets(&items);
+    let json = serialize_presets(&items);
+    write_atomic(&paths::presets_file(), &json)
+        .map_err(|e| format!("Could not write presets.json: {}", e))?;
+    st.items = Some((items, json));
     Ok(())
 }
 
 pub fn delete_preset(name: &str) -> Result<(), String> {
     let name = name.trim();
-    let mut items = load_presets();
+    let mut st = lock(&PRESETS_STORE);
+    ensure_presets(&mut st);
+    let mut items = match st.items.as_ref() {
+        Some((items, _)) => items.clone(),
+        None => Vec::new(),
+    };
     let before = items.len();
     items.retain(|p| p.name != name);
     if items.len() == before { return Err("Preset not found".into()); }
-    write_presets(&items);
+    if items.is_empty() {
+        items = default_presets();
+    }
+    let json = serialize_presets(&items);
+    write_atomic(&paths::presets_file(), &json)
+        .map_err(|e| format!("Could not write presets.json: {}", e))?;
+    st.items = Some((items, json));
     Ok(())
 }
 
 /// Replace the whole sampling preset file. Duplicate names keep the last one.
 pub fn replace_presets(items: Vec<Preset>) -> Result<usize, String> {
-    let mut clean: Vec<Preset> = Vec::new();
+    let mut clean: Vec<Preset> = Vec::with_capacity(items.len());
     for p in items {
         let name = p.name.trim().to_string();
         if name.is_empty() || name.len() > 60 { return Err("Preset name must be 1-60 characters".into()); }
@@ -508,17 +635,28 @@ pub fn replace_presets(items: Vec<Preset>) -> Result<usize, String> {
             clean.push(preset);
         }
     }
+    if clean.is_empty() {
+        return Err("presets.json must contain at least one preset".into());
+    }
+    let json = serialize_presets(&clean);
+    let mut st = lock(&PRESETS_STORE);
+    write_atomic(&paths::presets_file(), &json)
+        .map_err(|e| format!("Could not write presets.json: {}", e))?;
     let count = clean.len();
-    write_presets(&clean);
+    st.items = Some((clean, json));
     Ok(count)
 }
 
 /// Restore the built-in sampling presets.
-pub fn reset_presets() -> usize {
+pub fn reset_presets() -> Result<usize, String> {
     let items = default_presets();
     let count = items.len();
-    write_presets(&items);
-    count
+    let json = serialize_presets(&items);
+    let mut st = lock(&PRESETS_STORE);
+    write_atomic(&paths::presets_file(), &json)
+        .map_err(|e| format!("Could not write presets.json: {}", e))?;
+    st.items = Some((items, json));
+    Ok(count)
 }
 
 #[cfg(test)]
