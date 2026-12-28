@@ -1,0 +1,19 @@
+# runtime / build artifacts
+bin/
+runtime/
+models/
+logs/
+backup/
+panel/.toolchain/
+panel/ui/node_modules/
+panel/ui/dist/
+.update-tmp.*
+*.log
+*.pid
+__pycache__/
+*.pyc
+
+# local machine state & configs (contain paths/presets/user data)
+panel/config.json
+panel/profiles.json
+panel/presets.json
