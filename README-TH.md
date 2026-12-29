@@ -86,7 +86,7 @@ cd ..
 
 `update-llama.sh` pin `cuda-13.5.1-1-x86_64.pkg.tar.zst` กับ `cccl-3.6.1-1-any.pkg.tar.zst` จาก `geo.mirror.pkgbuild.com`, CMake 4.5.2 และ SHA256 ของแต่ละไฟล์ ตัว build ใช้ llama.cpp master เป็นค่าเริ่มต้น ตั้ง `LLAMA_CPP_COMMIT=<commit>` เพื่อ pin commit และ `LLAMA_CUDA_ARCH` เพื่อเปลี่ยน CUDA architecture จาก `86-real` ไฟล์ package จะถูกแตกในโฟลเดอร์ชั่วคราว ไม่ลงทั้งระบบ ก่อนแทนไฟล์ script จะสำรอง `bin/` เดิมไว้ที่ `backup/engine-bin/<timestamp>-<commit>/` และเก็บไว้ 3 ชุดล่าสุด ใช้ `./update-llama.sh --rollback` เพื่อคืน binary ชุดล่าสุด ถ้า upstream เปลี่ยนชื่อ package หรือ CMake flag ให้แก้ค่าที่ต้น script ก่อน build script จะหยุด llama-server ที่รันอยู่ก่อนแทนไฟล์
 
-`panel/Cargo.toml` ใช้ build Rust ตัวเดียวกันผ่าน Cargo (`cargo test --manifest-path panel/Cargo.toml`, `cargo build --release --manifest-path panel/Cargo.toml`) ส่วน GitHub Actions รัน build UI, Rust test และ release build ใน `.github/ci.yml`
+`panel/Cargo.toml` ใช้ build Rust ตัวเดียวกันผ่าน Cargo (`cargo test --manifest-path panel/Cargo.toml`, `cargo build --release --manifest-path panel/Cargo.toml`) ส่วน GitHub Actions รัน build UI, Rust test และ release build ใน `.github/workflows/ci.yml`
 
 repo นี้ไม่มี binary ของ engine, CUDA library หรือไฟล์โมเดล
 
