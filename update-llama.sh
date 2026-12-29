@@ -1,26 +1,82 @@
 #!/usr/bin/env bash
-# Update/rebuild tuned llama.cpp for RTX 3060 (sm_86) + i5-12400F (AVX2/FMA/AVX-VNNI).
-# Downloads CUDA toolkit + CCCL + CMake + latest llama.cpp into a temp dir,
-# builds llama-server/llama-cli/llama-bench, installs to bin/ + runtime/, then removes temp.
+# Update/rebuild tuned llama.cpp (default sm_86 + AVX2/FMA/AVX-VNNI).
+# Verifies SHA256 of downloaded toolchains, backs up old binaries, supports
+# pinning LLAMA_CPP_COMMIT and --rollback.
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BACKUP_ROOT="$DIR/backup/engine-bin"
+
+CUDA_URL="${CUDA_URL:-https://geo.mirror.pkgbuild.com/extra/os/x86_64/cuda-13.5.1-1-x86_64.pkg.tar.zst}"
+CUDA_SHA256="6308236556b655c4f6e66f5fdadc3cc015e5644b21da37e9b75eb00856a43bc3"
+CCCL_URL="${CCCL_URL:-https://geo.mirror.pkgbuild.com/extra/os/x86_64/cccl-3.6.1-1-any.pkg.tar.zst}"
+CCCL_SHA256="f98c7c4296ca3b19ae2f882d09fdd3bf7c3248c2e32aab39012205f780efc8e8"
+CMAKE_URL="${CMAKE_URL:-https://github.com/Kitware/CMake/releases/download/v4.5.2/cmake-4.5.2-linux-x86_64.tar.gz}"
+CMAKE_SHA256="0a00a79ae6bf9f829d9b88a9b1a770db7a5d6fc188cc18cdec698916ec9c257a"
+LLAMA_REPO="${LLAMA_REPO:-https://github.com/ggml-org/llama.cpp.git}"
+LLAMA_CPP_COMMIT="${LLAMA_CPP_COMMIT:-master}"
+CUDA_ARCH="${LLAMA_CUDA_ARCH:-86-real}"
+
+verify_sha256() {
+  local file="$1" want="$2"
+  printf '%s  %s\n' "$want" "$file" | sha256sum -c - >/dev/null 2>&1 || {
+    echo "Checksum mismatch for $file" >&2
+    exit 1
+  }
+  echo "  checksum ok: $(basename "$file")"
+}
+
+stop_server() {
+  local target pid exe
+  target="$(readlink -f "$DIR/bin/llama-server" 2>/dev/null || echo "$DIR/bin/llama-server")"
+  for pid in $(ls /proc 2>/dev/null | grep -E '^[0-9]+$'); do
+    [ "$pid" = "$$" ] && continue
+    exe="$(readlink -f "/proc/$pid/exe" 2>/dev/null || true)"
+    if [ "$exe" = "$target" ]; then
+      kill -TERM "$pid" 2>/dev/null || true
+    fi
+  done
+  sleep 1
+}
+
+rollback() {
+  local latest
+  latest="$(ls -1dt "$BACKUP_ROOT"/*/ 2>/dev/null | head -1 || true)"
+  if [ -z "$latest" ]; then
+    echo "No engine backup found under $BACKUP_ROOT" >&2
+    exit 1
+  fi
+  echo "Restoring engine binaries from $latest"
+  stop_server
+  mkdir -p "$DIR/bin"
+  cp -f "$latest/llama-server" "$latest/llama-cli" "$latest/llama-bench" "$DIR/bin/"
+  LD_LIBRARY_PATH="$DIR/runtime" "$DIR/bin/llama-server" --version
+  echo "Rollback done."
+  exit 0
+}
+
+if [ "${1:-}" = "--rollback" ] || [ "${1:-}" = "rollback" ]; then
+  rollback
+fi
+if [ $# -gt 0 ]; then
+  echo "Usage: $0 [--rollback]" >&2
+  exit 2
+fi
+
 TMP="$(mktemp -d "$DIR/.update-tmp.XXXXXX")"
 cleanup() { rm -rf "$TMP"; }
 trap cleanup EXIT
 
-CUDA_URL="https://geo.mirror.pkgbuild.com/extra/os/x86_64/cuda-13.5.1-1-x86_64.pkg.tar.zst"
-CCCL_URL="https://geo.mirror.pkgbuild.com/extra/os/x86_64/cccl-3.6.1-1-any.pkg.tar.zst"
-CMAKE_URL="https://github.com/Kitware/CMake/releases/download/v4.5.2/cmake-4.5.2-linux-x86_64.tar.gz"
-LLAMA_REPO="https://github.com/ggml-org/llama.cpp.git"
-
-echo "[1/6] Downloading toolchain + source metadata..."
+echo "[1/7] Downloading toolchain + source metadata..."
 mkdir -p "$TMP/dl" "$TMP/tools/cmake" "$TMP/cuda-tree" "$TMP/cccl-tree"
-curl -L --fail -C - -o "$TMP/dl/cuda.pkg.tar.zst" "$CUDA_URL"
-curl -L --fail -C - -o "$TMP/dl/cccl.pkg.tar.zst" "$CCCL_URL"
-curl -L --fail -C - -o "$TMP/dl/cmake.tar.gz" "$CMAKE_URL"
+curl -L --fail -o "$TMP/dl/cuda.pkg.tar.zst" "$CUDA_URL"
+curl -L --fail -o "$TMP/dl/cccl.pkg.tar.zst" "$CCCL_URL"
+curl -L --fail -o "$TMP/dl/cmake.tar.gz" "$CMAKE_URL"
+verify_sha256 "$TMP/dl/cuda.pkg.tar.zst" "$CUDA_SHA256"
+verify_sha256 "$TMP/dl/cccl.pkg.tar.zst" "$CCCL_SHA256"
+verify_sha256 "$TMP/dl/cmake.tar.gz" "$CMAKE_SHA256"
 
-echo "[2/6] Extracting toolchain..."
+echo "[2/7] Extracting toolchain..."
 tar -xzf "$TMP/dl/cmake.tar.gz" -C "$TMP/tools/cmake" --strip-components=1
 bsdtar -xf "$TMP/dl/cuda.pkg.tar.zst" -C "$TMP/cuda-tree"
 bsdtar -xf "$TMP/dl/cccl.pkg.tar.zst" -C "$TMP/cccl-tree"
@@ -28,11 +84,18 @@ bsdtar -xf "$TMP/dl/cccl.pkg.tar.zst" -C "$TMP/cccl-tree"
 rm -f "$TMP/cuda-tree/opt/cuda/targets/x86_64-linux/include/cccl"
 mv "$TMP/cccl-tree/usr/include/cccl" "$TMP/cuda-tree/opt/cuda/targets/x86_64-linux/include/cccl"
 
-echo "[3/6] Cloning llama.cpp (latest master)..."
-git clone --depth 1 "$LLAMA_REPO" "$TMP/src" >/dev/null 2>&1
+echo "[3/7] Cloning llama.cpp ($LLAMA_CPP_COMMIT)..."
+if [ "$LLAMA_CPP_COMMIT" = "master" ]; then
+  git clone --depth 1 "$LLAMA_REPO" "$TMP/src" >/dev/null 2>&1
+else
+  git init -q "$TMP/src"
+  git -C "$TMP/src" remote add origin "$LLAMA_REPO"
+  git -C "$TMP/src" fetch --depth 1 origin "$LLAMA_CPP_COMMIT" >/dev/null 2>&1
+  git -C "$TMP/src" checkout --detach FETCH_HEAD >/dev/null 2>&1
+fi
 git -C "$TMP/src" log -1 --format='commit %h %ci %s'
 
-echo "[4/6] Configuring..."
+echo "[4/7] Configuring..."
 export PATH="$TMP/tools/cmake/bin:$TMP/cuda-tree/opt/cuda/bin:$PATH"
 export LD_LIBRARY_PATH="$TMP/cuda-tree/opt/cuda/lib:${LD_LIBRARY_PATH:-}"
 CUDA_ROOT="$TMP/cuda-tree/opt/cuda"
@@ -40,7 +103,7 @@ cmake -S "$TMP/src" -B "$TMP/build" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_CUDA_COMPILER="$CUDA_ROOT/bin/nvcc" \
   -DCUDAToolkit_ROOT="$CUDA_ROOT" \
-  -DCMAKE_CUDA_ARCHITECTURES=86-real \
+  -DCMAKE_CUDA_ARCHITECTURES="$CUDA_ARCH" \
   -DBUILD_SHARED_LIBS=OFF \
   -DGGML_CUDA=ON \
   -DGGML_NATIVE=ON \
@@ -59,21 +122,39 @@ cmake -S "$TMP/src" -B "$TMP/build" -G Ninja \
   -DLLAMA_OPENSSL=OFF
 
 if [ "${UPDATE_PREP_ONLY:-0}" = "1" ]; then
-  echo "UPDATE_PREP_ONLY=1 -> configure OK, skipping build"; exit 0
+  echo "UPDATE_PREP_ONLY=1 -> configure OK, skipping build"
+  exit 0
 fi
 
-echo "[5/6] Building (takes ~15-20 min)..."
+echo "[5/7] Building (takes ~15-20 min)..."
 cmake --build "$TMP/build" --target llama-server llama-cli llama-bench -j 6
 
-echo "[6/6] Installing to $DIR..."
-if pgrep -f "$DIR/bin/llama-server" >/dev/null 2>&1; then
-  echo "Stopping running server before install..."
-  pkill -f "$DIR/bin/llama-server" 2>/dev/null || true
-  sleep 2
+echo "[6/7] Backing up current binaries..."
+mkdir -p "$DIR/bin" "$DIR/runtime" "$BACKUP_ROOT"
+backup_dir=""
+if [ -x "$DIR/bin/llama-server" ]; then
+  cur_commit="$(LD_LIBRARY_PATH="$DIR/runtime" "$DIR/bin/llama-server" --version 2>&1 | sed -n 's/.*commit \([0-9a-f]\{7,\}\).*/\1/p' | head -1 || true)"
+  stamp="$(date +%Y%m%d-%H%M%S)"
+  backup_dir="$BACKUP_ROOT/${stamp}-${cur_commit:-unknown}"
+  mkdir -p "$backup_dir"
+  cp -f "$DIR/bin/llama-server" "$DIR/bin/llama-cli" "$DIR/bin/llama-bench" "$backup_dir/"
+  echo "Previous engine saved to $backup_dir"
 fi
-mkdir -p "$DIR/bin" "$DIR/runtime"
+
+echo "[7/7] Installing new engine to $DIR..."
+stop_server
 cp -f "$TMP/build/bin/llama-server" "$TMP/build/bin/llama-cli" "$TMP/build/bin/llama-bench" "$DIR/bin/"
 cp -af "$CUDA_ROOT"/lib/libcudart.so.13* "$CUDA_ROOT"/lib/libcublas.so.13* "$CUDA_ROOT"/lib/libcublasLt.so.13* "$DIR/runtime/"
-LD_LIBRARY_PATH="$DIR/runtime" "$DIR/bin/llama-server" --version
+if ! LD_LIBRARY_PATH="$DIR/runtime" "$DIR/bin/llama-server" --version; then
+  echo "New engine failed verification." >&2
+  if [ -n "$backup_dir" ] && [ -x "$backup_dir/llama-server" ]; then
+    echo "Restoring previous binaries from $backup_dir" >&2
+    cp -f "$backup_dir/llama-server" "$backup_dir/llama-cli" "$backup_dir/llama-bench" "$DIR/bin/" || true
+  fi
+  exit 1
+fi
+
+# Keep the three newest binary backups.
+ls -1dt "$BACKUP_ROOT"/*/ 2>/dev/null | tail -n +4 | xargs -r rm -rf
 
 echo "Update done. Restart with: cd $DIR && fish run-muse.fish"

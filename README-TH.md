@@ -21,6 +21,7 @@
 - แท็บ Config & Presets ใช้ download, import และ reset ไฟล์ config.json, profiles.json, presets.json พร้อมรายการ saved config และ sampling preset ที่กด Use เพื่อใช้กับโมเดลที่เลือก แล้วกด Save เพื่อบันทึก หรือลบรายการนั้น
 - ตั้งค่า engine, MoE, draft, sampler, DRY, XTC, Mirostat, dynamic temperature, adaptive-p, RoPE, YaRN และหน่วยความจำ แยกหัวข้อชัดเจน และมีช่อง extra arguments ใส่ flag อื่นของ llama-server ได้ทุกตัว
 - คอยดูการเชื่อมต่อจากหน้าเว็บ ปิดหน้าต่างแล้ว llama-server กับ panel จะหยุดเองในประมาณ 12 วินาที ถ้าย่อหน้าต่างไว้จะยังรันต่อ ถ้ากำลังอัปเดตอยู่จะรอให้เสร็จก่อน
+- bind แค่ 127.0.0.1 และรับเฉพาะ request ที่ Host เป็น 127.0.0.1 หรือ localhost ตามพอร์ตของ panel ส่วน POST จะปฏิเสธ Origin ข้ามโดเมนและต้องเป็น application/json
 - มีไฟล์ launcher สำหรับหน้าเดสก์ท็อป เปิด UI ในหน้าต่าง Chrome
 
 ## โครงสร้างโค้ด
@@ -44,7 +45,7 @@ Frontend อยู่ใน `panel/ui/src` โดย helper อยู่ที�
 ## สิ่งที่ต้องมี
 
 - Linux x86_64 ทดสอบบน CachyOS กับ NVIDIA driver 580.196.11
-- การ์ด NVIDIA `update-llama.sh` build สำหรับ compute capability 8.6 ถ้าใช้การ์ดรุ่นอื่นให้แก้ `CMAKE_CUDA_ARCHITECTURES` ใน script
+- การ์ด NVIDIA `update-llama.sh` build สำหรับ compute capability 8.6 เป็นค่าเริ่มต้น ถ้าใช้การ์ดรุ่นอื่นให้ตั้ง `LLAMA_CUDA_ARCH` เช่น `86-real` หรือแก้ `CMAKE_CUDA_ARCHITECTURES` ใน script
 - `git`, `curl`, `bsdtar`, `ninja`, `g++`, `rustc`, `node`, `npm`
 - อินเทอร์เน็ตตอน build engine ครั้งแรกและตอนเช็กอัปเดต ตัว build จะโหลด CUDA, CCCL, CMake และ source ของ llama.cpp
 - Chrome หรือ Chromium สำหรับหน้าต่างแอป ถ้าไม่มีจะใช้ `xdg-open`
@@ -83,7 +84,9 @@ rustc --test src/main.rs -o /tmp/panel_tests
 cd ..
 ```
 
-`update-llama.sh` ตอนนี้ pin `cuda-13.5.1-1-x86_64.pkg.tar.zst` กับ `cccl-3.6.1-1-any.pkg.tar.zst` จาก `geo.mirror.pkgbuild.com`, CMake 4.5.2 และ llama.cpp master ล่าสุด ไฟล์ package จะถูกแตกไว้ในโฟลเดอร์ชั่วคราว ไม่ลงทั้งระบบ ถ้า upstream เปลี่ยนชื่อ package หรือ CMake flag ให้แก้ค่าที่ต้น script ก่อน build script จะหยุด llama-server ที่รันอยู่ก่อนแทนไฟล์
+`update-llama.sh` pin `cuda-13.5.1-1-x86_64.pkg.tar.zst` กับ `cccl-3.6.1-1-any.pkg.tar.zst` จาก `geo.mirror.pkgbuild.com`, CMake 4.5.2 และ SHA256 ของแต่ละไฟล์ ตัว build ใช้ llama.cpp master เป็นค่าเริ่มต้น ตั้ง `LLAMA_CPP_COMMIT=<commit>` เพื่อ pin commit และ `LLAMA_CUDA_ARCH` เพื่อเปลี่ยน CUDA architecture จาก `86-real` ไฟล์ package จะถูกแตกในโฟลเดอร์ชั่วคราว ไม่ลงทั้งระบบ ก่อนแทนไฟล์ script จะสำรอง `bin/` เดิมไว้ที่ `backup/engine-bin/<timestamp>-<commit>/` และเก็บไว้ 3 ชุดล่าสุด ใช้ `./update-llama.sh --rollback` เพื่อคืน binary ชุดล่าสุด ถ้า upstream เปลี่ยนชื่อ package หรือ CMake flag ให้แก้ค่าที่ต้น script ก่อน build script จะหยุด llama-server ที่รันอยู่ก่อนแทนไฟล์
+
+`panel/Cargo.toml` ใช้ build Rust ตัวเดียวกันผ่าน Cargo (`cargo test --manifest-path panel/Cargo.toml`, `cargo build --release --manifest-path panel/Cargo.toml`) ส่วน GitHub Actions รัน build UI, Rust test และ release build ใน `.github/ci.yml`
 
 repo นี้ไม่มี binary ของ engine, CUDA library หรือไฟล์โมเดล
 
@@ -122,7 +125,7 @@ UI ของ panel อยู่ที่ `http://127.0.0.1:8090` หลังโ
 - ค่าของ GPU อัปเดตทุก 4 วินาที ค่า RAM แสดงเป็น used/total คำนวณจาก `/proc/meminfo` เป็น total ลบด้วย free, buffers, cache และ reclaimable
 - ตัวเช็กอัปเดตใช้ `git ls-remote` ส่วน changelog ใช้ GitHub compare API แบบไม่ login จึงติด rate limit ได้
 - ข้อความใน UI เป็นภาษาอังกฤษ
-- repo นี้ยังไม่มีไฟล์ license
+- license เป็น MIT อยู่ใน `LICENSE`
 
 ## ค่าที่วัดบนเครื่องนี้
 
@@ -153,6 +156,10 @@ UI ของ panel อยู่ที่ `http://127.0.0.1:8090` หลังโ
 | คลิกการ์ดโมเดลถึงหน้ากำหนดค่า | 126–133 ms | ไม่ได้วัด |
 
 ตอน idle panel service ใช้ RAM ประมาณ 3.3 MB RSS ขณะที่ UI รันใน Chrome ส่วน process tree ของ LM Studio ใช้ summed RSS ประมาณ 1.2 GB หลังนิ่งแล้ว ตัวเลขนี้คิดหน้า shared ซ้ำหลายรอบจึงเป็นค่าประมาณ และได้ลบ LM Studio ออกจากเครื่องหลังทดสอบ
+
+## License
+
+MIT ดูไฟล์ [LICENSE](./LICENSE)
 
 ## เครดิต
 

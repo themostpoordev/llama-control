@@ -113,9 +113,11 @@ fn reason(code: u16) -> &'static str {
     match code {
         200 => "OK",
         400 => "Bad Request",
+        403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
         413 => "Payload Too Large",
+        415 => "Unsupported Media Type",
         500 => "Internal Server Error",
         _ => "Error",
     }
@@ -124,7 +126,7 @@ fn reason(code: u16) -> &'static str {
 fn send_response(st: &mut TcpStream, code: u16, ctype: &str, body: &str, keep_alive: bool) -> bool {
     let conn = if keep_alive { "keep-alive" } else { "close" };
     let head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: {}\r\n\r\n",
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nConnection: {}\r\n\r\n",
         code, reason(code), ctype, body.len(), conn
     );
     if st.write_all(head.as_bytes()).is_err() { return false; }
@@ -133,6 +135,30 @@ fn send_response(st: &mut TcpStream, code: u16, ctype: &str, body: &str, keep_al
 }
 
 fn err_json(msg: &str) -> String { format!("{{\"error\":{}}}", esc(msg)) }
+
+fn host_allowed(host: &str, port: u16) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    let p = port.to_string();
+    h == format!("127.0.0.1:{}", p) || h == format!("localhost:{}", p)
+}
+
+fn origin_allowed(origin: &str, port: u16) -> bool {
+    let o = origin.trim();
+    let p = port.to_string();
+    o.eq_ignore_ascii_case(&format!("http://127.0.0.1:{}", p))
+        || o.eq_ignore_ascii_case(&format!("http://localhost:{}", p))
+}
+
+fn content_type_ok(value: &str) -> bool {
+    value.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json")
+}
+
+fn parse_json_object(body: &str) -> Option<J> {
+    match parse_json(body) {
+        Some(j @ J::Obj(_)) => Some(j),
+        _ => None,
+    }
+}
 
 fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || hay.len() < needle.len() { return None; }
@@ -367,13 +393,20 @@ fn handle_connection(mut st: TcpStream) {
         }
         let mut content_len: usize = 0;
         let mut bad_header = false;
+        let mut has_content_length = false;
         let mut conn_close = false;
         let mut conn_keep = false;
+        let mut host: Option<String> = None;
+        let mut origin: Option<String> = None;
+        let mut content_type: Option<String> = None;
         for line in lines {
             if let Some((k, v)) = line.split_once(':') {
                 let k = k.trim();
+                let v = v.trim();
                 if k.eq_ignore_ascii_case("content-length") {
-                    match v.trim().parse::<usize>() {
+                    if has_content_length { bad_header = true; }
+                    has_content_length = true;
+                    match v.parse::<usize>() {
                         Ok(n) => content_len = n,
                         Err(_) => bad_header = true,
                     }
@@ -383,12 +416,35 @@ fn handle_connection(mut st: TcpStream) {
                         if t.eq_ignore_ascii_case("close") { conn_close = true; }
                         if t.eq_ignore_ascii_case("keep-alive") { conn_keep = true; }
                     }
+                } else if k.eq_ignore_ascii_case("host") {
+                    if host.is_some() { bad_header = true; } else { host = Some(v.to_string()); }
+                } else if k.eq_ignore_ascii_case("origin") {
+                    if origin.is_some() { bad_header = true; } else { origin = Some(v.to_string()); }
+                } else if k.eq_ignore_ascii_case("content-type") {
+                    if content_type.is_some() { bad_header = true; } else { content_type = Some(v.to_string()); }
                 }
             }
         }
         if bad_header {
-            let _ = send_response(&mut st, 400, "text/plain; charset=utf-8", "bad content-length", false);
+            let _ = send_response(&mut st, 400, "text/plain; charset=utf-8", "bad request headers", false);
             return;
+        }
+        let expected_port = paths::panel_port();
+        if !host.as_deref().map(|h| host_allowed(h, expected_port)).unwrap_or(false) {
+            let _ = send_response(&mut st, 403, JSON_CT, &err_json("Host not allowed"), false);
+            return;
+        }
+        if method.eq_ignore_ascii_case("POST") {
+            if let Some(o) = origin.as_deref() {
+                if !origin_allowed(o, expected_port) {
+                    let _ = send_response(&mut st, 403, JSON_CT, &err_json("Origin not allowed"), false);
+                    return;
+                }
+            }
+            if !content_type.as_deref().map(content_type_ok).unwrap_or(false) {
+                let _ = send_response(&mut st, 415, JSON_CT, &err_json("Content-Type must be application/json"), false);
+                return;
+            }
         }
         if content_len > MAX_BODY {
             let _ = send_response(&mut st, 413, "text/plain; charset=utf-8", "request body too large", false);
@@ -452,7 +508,13 @@ fn handle_connection(mut st: TcpStream) {
                 return;
             }
         } else if method == "POST" {
-            let j = parse_json(&body).unwrap_or(J::Null);
+            let j = match parse_json_object(&body) {
+                Some(j) => j,
+                None => {
+                    let _ = send_response(&mut st, 400, JSON_CT, &err_json("Request body must be a JSON object"), false);
+                    return;
+                }
+            };
             let (code, resp) = handle_post(&path, &j);
             if !send_response(&mut st, code, JSON_CT, &resp, keep_alive) || !keep_alive {
                 return;
@@ -526,5 +588,102 @@ pub fn run() {
             OPEN_CONNS.fetch_sub(1, Ordering::Relaxed);
             eprintln!("failed to spawn connection thread: {}", e);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    fn raw_request(req: &str) -> String {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind test listener");
+        let addr = listener.local_addr().expect("local addr");
+        let handle = std::thread::spawn(move || {
+            if let Ok((stream, _)) = listener.accept() {
+                handle_connection(stream);
+            }
+        });
+        let mut stream = TcpStream::connect(addr).expect("connect test server");
+        stream.set_read_timeout(Some(Duration::from_secs(5))).ok();
+        stream.write_all(req.as_bytes()).expect("write request");
+        let mut out = Vec::new();
+        stream.read_to_end(&mut out).ok();
+        handle.join().expect("server thread");
+        String::from_utf8_lossy(&out).to_string()
+    }
+
+    fn request(method: &str, path: &str, headers: &str, body: &str) -> String {
+        let port = paths::panel_port();
+        let mut out = format!("{} {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n", method, path, port);
+        out.push_str(headers);
+        if !headers.is_empty() && !headers.ends_with("\r\n") { out.push_str("\r\n"); }
+        out.push_str(&format!("Content-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body));
+        out
+    }
+
+    #[test]
+    fn http_ping_accepts_loopback_host() {
+        let resp = raw_request(&request("GET", "/api/ping", "", ""));
+        assert!(resp.starts_with("HTTP/1.1 200 OK"), "{}", resp);
+        assert!(resp.contains("{\"ok\":true}"));
+    }
+
+    #[test]
+    fn http_rejects_foreign_host() {
+        let port = paths::panel_port();
+        let req = format!("GET /api/ping HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n");
+        let resp = raw_request(&req);
+        assert!(resp.starts_with("HTTP/1.1 403 Forbidden"), "{}", resp);
+        let req_wrong_port = format!("GET /api/ping HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n", port.wrapping_add(1));
+        assert!(raw_request(&req_wrong_port).starts_with("HTTP/1.1 403 Forbidden"));
+    }
+
+    #[test]
+    fn post_rejects_foreign_origin() {
+        let resp = raw_request(&request(
+            "POST", "/api/files/save",
+            "Origin: http://evil.example\r\nContent-Type: application/json\r\n",
+            "{\"id\":\"unknown\",\"data\":{}}",
+        ));
+        assert!(resp.starts_with("HTTP/1.1 403 Forbidden"), "{}", resp);
+    }
+
+    #[test]
+    fn post_requires_json_content_type() {
+        let port = paths::panel_port();
+        let origin = format!("Origin: http://127.0.0.1:{}\r\n", port);
+        let resp = raw_request(&request(
+            "POST", "/api/files/save",
+            &format!("{}Content-Type: text/plain\r\n", origin),
+            "{\"id\":\"unknown\",\"data\":{}}",
+        ));
+        assert!(resp.starts_with("HTTP/1.1 415 Unsupported Media Type"), "{}", resp);
+    }
+
+    #[test]
+    fn post_rejects_invalid_or_non_object_json() {
+        let resp = raw_request(&request(
+            "POST", "/api/config",
+            "Content-Type: application/json\r\n",
+            "{\"config\":",
+        ));
+        assert!(resp.starts_with("HTTP/1.1 400 Bad Request"), "{}", resp);
+        assert!(resp.contains("Request body must be a JSON object"));
+        let arr = raw_request(&request("POST", "/api/config", "Content-Type: application/json\r\n", "[]"));
+        assert!(arr.starts_with("HTTP/1.1 400 Bad Request"), "{}", arr);
+    }
+
+    #[test]
+    fn post_accepts_same_origin_json_and_rejects_bad_file_id() {
+        let port = paths::panel_port();
+        let origin = format!("Origin: http://localhost:{}\r\n", port);
+        let resp = raw_request(&request(
+            "POST", "/api/files/save",
+            &format!("{}Content-Type: application/json; charset=utf-8\r\n", origin),
+            "{\"id\":\"unknown\",\"data\":{}}",
+        ));
+        assert!(resp.starts_with("HTTP/1.1 400 Bad Request"), "{}", resp);
+        assert!(resp.contains("Unknown file id"), "{}", resp);
     }
 }

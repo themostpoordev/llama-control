@@ -4,6 +4,8 @@
     RefreshCw, Thermometer
   } from '@lucide/svelte'
   import { app } from '../lib/state.svelte.js'
+
+  let gpuLabel = $derived(app.hardware?.gpu?.name?.replace('NVIDIA GeForce ', '') || 'local GPU')
 </script>
 
 <header class="sticky top-0 z-40 border-b border-line" style="background-color: var(--bg); box-shadow: 0 1px 0 rgba(255,255,255,0.02);">
@@ -12,7 +14,7 @@
       <img src="/icon.svg" alt="" class="h-9 w-9 flex-none rounded-[10px]" />
       <div class="min-w-0">
         <h1 class="text-[15.5px] font-semibold leading-tight tracking-tight t-ink">Llama Control</h1>
-        <p class="truncate font-mono text-[10.5px] t-dim">tuned llama.cpp · RTX 3060 sm_86 · :8080</p>
+        <p class="truncate font-mono text-[10.5px] t-dim">tuned llama.cpp · {gpuLabel} · :{app.engine?.port || 8080}</p>
       </div>
     </div>
 

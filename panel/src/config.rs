@@ -89,15 +89,13 @@ pub struct Config {
 
 impl Config {
     pub fn defaults() -> Config {
-        let root = paths::models_default_root();
-        let base = paths::base_dir();
         Config {
-            model: root.join("AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF/Muse-Glimmer-1.5-30B-Uncensored-RCO-8700M-IQ2_XXS_RM.gguf").to_string_lossy().to_string(),
-            mmproj: root.join("AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF/mmproj-Muse-Glimmer-1.5-30B-Uncensored-BF16.gguf").to_string_lossy().to_string(),
+            model: String::new(),
+            mmproj: String::new(),
             mmproj_offload: false,
-            context_length: 131072,
+            context_length: 8192,
             gpu_layers: 99,
-            flash_attn: "on".into(),
+            flash_attn: "auto".into(),
             kv_unified: true,
             cache_type_k: "f16".into(),
             cache_type_v: "f16".into(),
@@ -106,15 +104,15 @@ impl Config {
             ubatch_size: 128,
             parallel: 1,
             image_max_tokens: 1024,
-            spec_type: "draft-dflash".into(),
-            draft_model: base.join("models/DFlash2-Muse-Glimmer-1.5-30B-LowVRAM-L3.gguf").to_string_lossy().to_string(),
+            spec_type: "none".into(),
+            draft_model: String::new(),
             draft_ngl: 99,
             draft_n_max: 4,
             draft_sampling: "probabilistic".into(),
             draft_p_min: 0.0,
             reasoning_effort: "xhigh".into(),
             reasoning_budget: -1,
-            sampling_preset: "Muse XHigh Code".into(),
+            sampling_preset: "Balanced".into(),
             temperature: 0.7,
             top_k: 40,
             top_p: 0.95,
@@ -255,9 +253,9 @@ impl Config {
             backend_sampling: gb("backend_sampling", d.backend_sampling),
             reasoning_preserve: gb("reasoning_preserve", d.reasoning_preserve),
         };
-        if !matches!(cfg.flash_attn.as_str(), "auto" | "on" | "off") { cfg.flash_attn = "on".into(); }
+        if !matches!(cfg.flash_attn.as_str(), "auto" | "on" | "off") { cfg.flash_attn = "auto".into(); }
         if !matches!(cfg.draft_sampling.as_str(), "probabilistic" | "greedy") { cfg.draft_sampling = "probabilistic".into(); }
-        if !matches!(cfg.spec_type.as_str(), "none" | "draft-dflash" | "draft-dflash2") { cfg.spec_type = "draft-dflash".into(); }
+        if !matches!(cfg.spec_type.as_str(), "none" | "draft-dflash" | "draft-dflash2") { cfg.spec_type = "none".into(); }
         if !matches!(cfg.reasoning_effort.as_str(), "low" | "medium" | "high" | "xhigh" | "") { cfg.reasoning_effort = "xhigh".into(); }
         if !matches!(cfg.load_mode.as_str(), "auto" | "none" | "mmap" | "mlock" | "mmap+mlock" | "dio") { cfg.load_mode = "auto".into(); }
         if !matches!(cfg.act_type.as_str(), "f32" | "bf16") { cfg.act_type = "f32".into(); }
@@ -499,9 +497,9 @@ impl Preset {
 
 pub fn default_presets() -> Vec<Preset> {
     vec![
-        Preset { name: "Muse XHigh Code".into(), temperature: 0.7, top_p: 0.95, top_k: 40, min_p: 0.0, repeat_penalty: 1.05 },
-        Preset { name: "Muse IQ3 XXS".into(), temperature: 1.0, top_p: 0.95, top_k: 64, min_p: 0.0, repeat_penalty: 1.0 },
-        Preset { name: "Ink2".into(), temperature: 1.0, top_p: 1.0, top_k: 0, min_p: 0.0, repeat_penalty: 1.1 },
+        Preset { name: "Balanced".into(), temperature: 0.7, top_p: 0.95, top_k: 40, min_p: 0.0, repeat_penalty: 1.05 },
+        Preset { name: "Creative".into(), temperature: 1.0, top_p: 0.95, top_k: 64, min_p: 0.0, repeat_penalty: 1.0 },
+        Preset { name: "Precise".into(), temperature: 0.2, top_p: 0.9, top_k: 20, min_p: 0.0, repeat_penalty: 1.0 },
     ]
 }
 

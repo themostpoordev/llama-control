@@ -21,6 +21,7 @@ English | [ไทย](./README-TH.md)
 - The Config & Presets tab downloads, imports, and resets config.json, profiles.json, and presets.json. It lists saved configs and sampling presets; Use loads one for the selected model, Save stores it, and the trash button deletes an entry.
 - Exposes engine, MoE, draft, sampler, DRY, XTC, Mirostat, dynamic temperature, adaptive-p, RoPE, YaRN, and memory options in clearly separated sections. An extra arguments field accepts any other llama-server flag.
 - Watches the browser connection. Closing the UI stops llama-server and the panel after about 12 seconds. Minimizing the window keeps everything running. An update already in progress is allowed to finish first.
+- Binds only to 127.0.0.1 and accepts requests whose Host is 127.0.0.1 or localhost on the panel port. POST routes reject cross-origin Origin headers and require application/json.
 - Includes a desktop launcher that opens the UI in a Chrome app window.
 
 ## Code layout
@@ -83,7 +84,9 @@ rustc --test src/main.rs -o /tmp/panel_tests
 cd ..
 ```
 
-`update-llama.sh` currently pins `cuda-13.5.1-1-x86_64.pkg.tar.zst` and `cccl-3.6.1-1-any.pkg.tar.zst` from `geo.mirror.pkgbuild.com`, CMake 4.5.2, and the latest llama.cpp master. The packages are unpacked into a temporary folder, so nothing is installed system wide. If upstream changes package names or CMake flags, edit the constants at the top of the script. The script stops a running llama-server before replacing binaries.
+`update-llama.sh` pins `cuda-13.5.1-1-x86_64.pkg.tar.zst` and `cccl-3.6.1-1-any.pkg.tar.zst` from `geo.mirror.pkgbuild.com`, CMake 4.5.2, and their SHA256 checksums. It builds llama.cpp master by default; set `LLAMA_CPP_COMMIT=<commit>` to pin a commit, and `LLAMA_CUDA_ARCH` to change the CUDA architecture from `86-real`. The packages are unpacked into a temporary folder, so nothing is installed system wide. Before replacing binaries, the script copies the current `bin/` files to `backup/engine-bin/<timestamp>-<commit>/` and keeps the three newest backups. Run `./update-llama.sh --rollback` to restore the newest backup. If upstream changes package names or CMake flags, edit the constants at the top of the script. The script stops a running llama-server before replacing binaries.
+
+`panel/Cargo.toml` provides the same Rust build for Cargo (`cargo test --manifest-path panel/Cargo.toml`, `cargo build --release --manifest-path panel/Cargo.toml`). GitHub Actions runs the UI build, Rust tests, and release build in `.github/ci.yml`.
 
 This repository does not include engine binaries, CUDA libraries, or model files.
 
@@ -122,7 +125,7 @@ These files are ignored by git. Delete them to reset the panel.
 - GPU values refresh every four seconds. RAM is shown as used over total, calculated from `/proc/meminfo` as total minus free, buffers, cache, and reclaimable memory.
 - The update check uses `git ls-remote`. The changelog uses the unauthenticated GitHub compare API and can hit rate limits.
 - The interface text is in English.
-- There is no license file in this repository yet.
+- The MIT license is in `LICENSE`.
 
 ## Measured on this machine
 
@@ -153,6 +156,10 @@ These numbers compare the Llama Control panel with LM Studio 0.4.32 on the same 
 | Click model card to config tabs | 126–133 ms | not measured |
 
 The idle panel service used about 3.3 MB RSS while the UI ran in Chrome. LM Studio's process tree used about 1.2 GB summed RSS after it settled; that sum counts shared pages more than once, so it is a rough figure. LM Studio was removed from the machine after the test.
+
+## License
+
+MIT. See [LICENSE](./LICENSE).
 
 ## Credits
 

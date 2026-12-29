@@ -173,11 +173,17 @@ pub fn read_pid_file(path: &Path) -> Option<u32> {
 
 pub fn proc_cmdline_pub(pid: u32) -> String { proc_cmdline(pid) }
 
+fn proc_exe_matches(pid: u32, expected: &Path) -> bool {
+    fs::read_link(format!("/proc/{}/exe", pid))
+        .map(|p| p == expected)
+        .unwrap_or(false)
+}
+
 fn find_engine_pids(scan_all: bool) -> Vec<u32> {
-    let bin = paths::server_bin().to_string_lossy().to_string();
+    let bin = fs::canonicalize(paths::server_bin()).unwrap_or_else(|_| paths::server_bin());
     let mut pids: Vec<u32> = Vec::new();
     if let Some(p) = read_pid_file(&paths::pid_file()) {
-        if pid_alive(p) && proc_cmdline(p).contains("llama-server") { pids.push(p); }
+        if pid_alive(p) && proc_exe_matches(p, &bin) { pids.push(p); }
     }
     // Fallback scan only when needed (server started outside the panel: HTTP is up).
     if pids.is_empty() && scan_all {
@@ -186,7 +192,7 @@ fn find_engine_pids(scan_all: bool) -> Vec<u32> {
                 let name = e.file_name().to_string_lossy().to_string();
                 if let Ok(pid) = name.parse::<u32>() {
                     if pids.contains(&pid) || pid == std::process::id() { continue; }
-                    if proc_cmdline(pid).contains(&bin) { pids.push(pid); }
+                    if proc_exe_matches(pid, &bin) { pids.push(pid); }
                 }
             }
         }
@@ -450,9 +456,13 @@ mod tests {
     #[test]
     fn build_command_core_and_optional_flags() {
         let mut cfg = Config::defaults();
+        cfg.model = "/tmp/model.gguf".into();
+        cfg.draft_model = "/tmp/draft.gguf".into();
+        cfg.spec_type = "draft-dflash".into();
+        cfg.flash_attn = "on".into();
         let cmd = build_command(&cfg);
         let joined = cmd.join(" ");
-        assert!(joined.contains("--ctx-size 131072"));
+        assert!(joined.contains("--ctx-size 8192"));
         assert!(joined.contains("--gpu-layers 99"));
         assert!(joined.contains("--cache-type-k f16"));
         assert!(joined.contains("--kv-unified"));

@@ -1,0 +1,18 @@
+[package]
+name = "llama-control"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Local Rust control panel for the tuned llama.cpp engine"
+
+[[bin]]
+name = "llama-panel"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = true
+strip = true
