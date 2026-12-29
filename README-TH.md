@@ -148,14 +148,14 @@ UI ของ panel อยู่ที่ `http://127.0.0.1:8090` หลังโ
 
 | รายการวัด | Llama Control | LM Studio 0.4.32 |
 |---|---:|---:|
-| backend พร้อมรับ HTTP หลังเริ่มโปรแกรม | 13–15 ms | ไม่ได้วัดแยก |
-| UI process ติดต่อได้ทาง DevTools | 0.27–0.28 s | 2.24–2.30 s |
-| หน้า UI หลักพร้อมใช้งาน | 0.30–0.32 s | 3.05–3.14 s |
-| ตอบสนอง API จากหน้า UI | 1.2–2.1 ms (`/api/state`) | ไม่ได้วัด |
-| คลิกถึง DOM เปลี่ยนครั้งแรก | 14–17 ms | ไม่ได้วัด |
-| คลิกการ์ดโมเดลถึงหน้ากำหนดค่า | 126–133 ms | ไม่ได้วัด |
+| backend พร้อมรับ HTTP หลังเริ่มโปรแกรม | 9–15 ms | ไม่ได้วัดแยก |
+| UI process ติดต่อได้ทาง DevTools | 0.26–0.28 s | 2.19–2.30 s |
+| หน้า UI หลักพร้อมใช้งาน | 0.30–0.32 s | 3.02–3.14 s |
+| ตอบสนอง API จากหน้า UI | 1.0–2.1 ms (`/api/state`) | ไม่ได้วัด |
+| คลิกถึง DOM เปลี่ยนครั้งแรก | 12–17 ms | 12.8 ms (sidebar toggle) |
+| คลิกการ์ดโมเดลถึงหน้ากำหนดค่า | 113–133 ms | ไม่ได้วัด |
 
-ตอน idle panel service ใช้ RAM ประมาณ 3.3 MB RSS ขณะที่ UI รันใน Chrome ส่วน process tree ของ LM Studio ใช้ summed RSS ประมาณ 1.2 GB หลังนิ่งแล้ว ตัวเลขนี้คิดหน้า shared ซ้ำหลายรอบจึงเป็นค่าประมาณ และได้ลบ LM Studio ออกจากเครื่องหลังทดสอบ
+ในรอบสะอาดหลังแก้ security ค่า proportional memory (PSS) ตอน idle อยู่ประมาณ 0.50 GB สำหรับ panel + Chrome process tree ของ Llama Control (panel service อย่างเดียวประมาณ 3.3 MB RSS) และประมาณ 0.84 GB สำหรับ process tree ของ LM Studio (summed RSS ประมาณ 1.28 GB เพราะหน้า shared ถูกนับซ้ำต่อ process) และได้ลบ LM Studio ออกจากเครื่องหลังทดสอบ
 
 ## License
 

@@ -148,14 +148,14 @@ These numbers compare the Llama Control panel with LM Studio 0.4.32 on the same 
 
 | Measurement | Llama Control | LM Studio 0.4.32 |
 |---|---:|---:|
-| Backend HTTP ready after launch | 13–15 ms | not measured separately |
-| UI process reachable (DevTools) | 0.27–0.28 s | 2.24–2.30 s |
-| Main UI rendered and usable | 0.30–0.32 s | 3.05–3.14 s |
-| Control API response from the UI | 1.2–2.1 ms (`/api/state`) | not measured |
-| Click to first DOM update | 14–17 ms | not measured |
-| Click model card to config tabs | 126–133 ms | not measured |
+| Backend HTTP ready after launch | 9–15 ms | not measured separately |
+| UI process reachable (DevTools) | 0.26–0.28 s | 2.19–2.30 s |
+| Main UI rendered and usable | 0.30–0.32 s | 3.02–3.14 s |
+| Control API response from the UI | 1.0–2.1 ms (`/api/state`) | not measured |
+| Click to first DOM update | 12–17 ms | 12.8 ms (sidebar toggle) |
+| Click model card to config tabs | 113–133 ms | not measured |
 
-The idle panel service used about 3.3 MB RSS while the UI ran in Chrome. LM Studio's process tree used about 1.2 GB summed RSS after it settled; that sum counts shared pages more than once, so it is a rough figure. LM Studio was removed from the machine after the test.
+In a clean run after the hardening changes, idle proportional memory (PSS) was about 0.50 GB for the Llama Control panel plus Chrome process tree (the panel service alone used about 3.3 MB RSS) and about 0.84 GB for LM Studio's process tree (summed RSS about 1.28 GB; shared pages are counted per process). LM Studio was removed from the machine after the test.
 
 ## License
 
