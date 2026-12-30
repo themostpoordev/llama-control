@@ -1,7 +1,9 @@
 <script>
   import { CircleCheck, CloudDownload, Download, ExternalLink, LoaderCircle, X } from '@lucide/svelte'
   import { app } from '../lib/state.svelte.js'
-  import { fmtDate } from '../lib/format.js'
+  import { fmtBytes, fmtDate } from '../lib/format.js'
+
+  let readyCount = $derived((app.tools || []).filter((t) => t.ready).length)
 
   function patchClass(line) {
     if (line.startsWith('+') && !line.startsWith('+++')) return 'patch-add'
@@ -105,6 +107,31 @@
           {/if}
         {/if}
       {/if}
+
+      <div class="mt-5 border-t border-line pt-4">
+        <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-[11px] font-semibold uppercase tracking-[0.12em] t-muted">Engine tools {readyCount}/{app.tools.length || 9}</h3>
+          <span class="text-[10.5px] t-dim">{app.toolsLoading ? 'Refreshing...' : 'Checked from bin/ · update.log lists each tool'}</span>
+        </div>
+        {#if app.toolsMissing?.length}
+          <div class="mb-2.5 rounded-lg border px-3 py-2 text-[11.5px] t-warn" style="border-color:#4a3f22;background:#1a160f">
+            Missing: <span class="font-mono">{app.toolsMissing.join(', ')}</span>. Press Update now to rebuild all tools.
+          </div>
+        {/if}
+        <div class="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+          {#each app.tools as t (t.name)}
+            <div class="flex items-center justify-between gap-2 rounded-[8px] border border-line bg-bg px-2.5 py-1.5">
+              <div class="min-w-0">
+                <div class="truncate font-mono text-[11.5px] t-ink">{t.name}</div>
+                <div class="text-[10.5px] t-dim">{t.exists ? `${fmtBytes(t.size)}${t.modified ? ' · ' + fmtDate(new Date(t.modified * 1000).toISOString()) : ''}` : 'not installed'}</div>
+              </div>
+              <span class="tag {t.ready ? 'tag-green' : 'tag-dim'}">{t.ready ? 'ready' : 'missing'}</span>
+            </div>
+          {:else}
+            <div class="col-span-full text-[11.5px] t-dim">{app.toolsLoading ? 'Loading tools...' : 'Tool status unavailable.'}</div>
+          {/each}
+        </div>
+      </div>
     </div>
 
     <div class="modal-foot">

@@ -3,6 +3,7 @@ use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, MutexGuard};
@@ -318,6 +319,50 @@ pub fn start_engine(body: &J) -> Result<String, String> {
     Ok(format!("{{\"ok\":true,\"pid\":{},\"command\":{}}}", pid, cmd_json))
 }
 
+/// Engine toolchain binaries installed by update-llama.sh.
+pub const ENGINE_TOOLS: [&str; 9] = [
+    "llama-server", "llama-cli", "llama-bench", "llama-tokenize", "llama-imatrix",
+    "llama-quantize", "llama-perplexity", "llama-export-lora", "llama-gguf-split",
+];
+
+fn tool_ready(name: &str) -> bool {
+    let path = paths::base_dir().join("bin").join(name);
+    fs::metadata(&path)
+        .map(|m| m.is_file() && (m.permissions().mode() & 0o111) != 0)
+        .unwrap_or(false)
+}
+
+pub fn missing_tools() -> Vec<&'static str> {
+    ENGINE_TOOLS.iter().copied().filter(|name| !tool_ready(name)).collect()
+}
+
+/// JSON status for every engine tool, metadata-only (does not execute binaries).
+pub fn tools_json() -> String {
+    let mut items: Vec<String> = Vec::with_capacity(ENGINE_TOOLS.len());
+    for name in ENGINE_TOOLS {
+        let path = paths::base_dir().join("bin").join(name);
+        let meta = fs::metadata(&path).ok();
+        let exists = meta.as_ref().map(|m| m.is_file()).unwrap_or(false);
+        let executable = meta.as_ref().map(|m| (m.permissions().mode() & 0o111) != 0).unwrap_or(false);
+        let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        let modified = meta.as_ref()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        items.push(format!(
+            "{{\"name\":{},\"exists\":{},\"executable\":{},\"ready\":{},\"size\":{},\"modified\":{}}}",
+            esc(name), exists, executable, exists && executable, size, modified
+        ));
+    }
+    let missing: Vec<String> = missing_tools().iter().map(|n| esc(n)).collect();
+    format!(
+        "{{\"tools\":[{}],\"missing\":[{}],\"total\":{},\"ready\":{}}}",
+        items.join(","), missing.join(","), ENGINE_TOOLS.len(),
+        ENGINE_TOOLS.len().saturating_sub(missing.len())
+    )
+}
+
 /// Commit hash embedded in the currently installed llama-server binary.
 /// Cached by binary mtime and size so update checks do not spawn it each time.
 pub fn local_engine_commit() -> Option<String> {
@@ -490,5 +535,13 @@ mod tests {
         assert!(joined2.contains("--xtc-probability 0.5"));
         assert!(joined2.contains("--mirostat 2"));
         assert!(joined2.contains("--no-reasoning-preserve"));
+    }
+
+    #[test]
+    fn engine_tools_list_is_complete() {
+        assert_eq!(ENGINE_TOOLS.len(), 9);
+        for name in ["llama-server", "llama-quantize", "llama-imatrix", "llama-export-lora", "llama-tokenize"] {
+            assert!(ENGINE_TOOLS.contains(&name));
+        }
     }
 }

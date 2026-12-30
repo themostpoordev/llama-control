@@ -154,6 +154,9 @@ echo "[6/8] Verifying build output before install..."
 for tool in $ENGINE_TOOLS; do
   [ -x "$TMP/build/bin/$tool" ] || { echo "Missing built tool: $tool" >&2; exit 1; }
 done
+for tool in $ENGINE_TOOLS; do
+  echo "  tool ready: $tool"
+done
 for f in $CONVERT_FILES; do
   [ -f "$TMP/src/$f" ] || { echo "Missing converter: $f" >&2; exit 1; }
 done
@@ -174,7 +177,10 @@ if [ -x "$DIR/bin/llama-server" ]; then
   backup_dir="$BACKUP_ROOT/${stamp}-${cur_commit:-unknown}"
   mkdir -p "$backup_dir"
   for tool in $ENGINE_TOOLS; do
-    [ -f "$DIR/bin/$tool" ] && cp -f "$DIR/bin/$tool" "$backup_dir/"
+    if [ -f "$DIR/bin/$tool" ]; then
+      cp -f "$DIR/bin/$tool" "$backup_dir/"
+      echo "  backed up: $tool"
+    fi
   done
   if [ -d "$DIR/converters" ]; then cp -a "$DIR/converters" "$backup_dir/converters"; fi
   echo "Previous engine saved to $backup_dir"
@@ -182,7 +188,10 @@ fi
 
 echo "[8/8] Installing new engine to $DIR..."
 stop_server
-for tool in $ENGINE_TOOLS; do cp -f "$TMP/build/bin/$tool" "$DIR/bin/$tool"; done
+for tool in $ENGINE_TOOLS; do
+  echo "  installing: $tool"
+  cp -f "$TMP/build/bin/$tool" "$DIR/bin/$tool"
+done
 rm -rf "$DIR/converters"
 cp -a "$TMP/converters-stage" "$DIR/converters"
 cp -af "$CUDA_ROOT"/lib/libcudart.so.13* "$CUDA_ROOT"/lib/libcublas.so.13* "$CUDA_ROOT"/lib/libcublasLt.so.13* "$DIR/runtime/"
@@ -201,6 +210,9 @@ for tool in $ENGINE_TOOLS; do
     exit 1
   }
 done
+for tool in $ENGINE_TOOLS; do
+  echo "  verified: $tool"
+done
 for f in $CONVERT_FILES; do
   [ -f "$DIR/converters/$f" ] || { echo "Missing converter after update: $f" >&2; exit 1; }
 done
@@ -211,4 +223,5 @@ done
 # Keep the three newest binary backups.
 ls -1dt "$BACKUP_ROOT"/*/ 2>/dev/null | tail -n +4 | xargs -r rm -rf
 
+echo "Installed engine tools: $ENGINE_TOOLS"
 echo "Update done. Restart with: cd $DIR && fish run-muse.fish"

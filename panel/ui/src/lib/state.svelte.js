@@ -21,6 +21,9 @@ export class ControlState {
   update = $state({})
   updateInfo = $state(null)
   updateChecking = $state(false)
+  tools = $state([])
+  toolsMissing = $state([])
+  toolsLoading = $state(false)
   config = $state({})
   modelSearch = $state('')
   savingNote = $state('')
@@ -121,6 +124,7 @@ export class ControlState {
     try { this._es = new EventSource('/api/events') } catch { this._es = null }
     this.pollState()
     this.checkUpdate(false)
+    this.refreshTools()
     this.pollLog(true)
     this._timers.push(setInterval(() => this.pollState(), 1000))
     this._timers.push(setInterval(() => this.pollLog(), 800))
@@ -394,6 +398,17 @@ export class ControlState {
   openChat() { window.open('http://127.0.0.1:8080', '_blank') }
 
   // ---------------- updates / changelog ----------------
+  async refreshTools() {
+    this.toolsLoading = true
+    try {
+      const r = await api.tools()
+      this.tools = r.tools || []
+      this.toolsMissing = r.missing || []
+    } catch {
+      // keep last known tool state
+    } finally { this.toolsLoading = false }
+  }
+
   async checkUpdate(force = false) {
     this.updateChecking = true
     try {
@@ -401,6 +416,12 @@ export class ControlState {
     } catch {
       this.updateInfo = { error: 'unreachable' }
     } finally { this.updateChecking = false }
+    await this.refreshTools()
+  }
+
+  async checkAndOpen() {
+    await this.checkUpdate(true)
+    await this.openChanges()
   }
 
   async openChanges() {
@@ -409,6 +430,7 @@ export class ControlState {
     this.changesError = ''
     this.changes = null
     this.openPatch = null
+    this.refreshTools()
     try {
       const d = await api.changes()
       this.changes = d

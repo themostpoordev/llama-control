@@ -50,11 +50,15 @@
         class="badge badge-btn {app.updateAvailable ? 'badge-warn' : (app.updateInfo && !app.updateInfo.error ? 'badge-ok' : (app.updateInfo && app.updateInfo.error && !app.updateInfo.remote ? 'badge-err' : ''))}"
         onclick={() => app.openChanges()}
         disabled={!app.updateInfo}
-        title="Open update details"
+        title="Open update details and tool status"
       >
         {#if app.updateInfo && app.updateInfo.update_available}
           <CloudDownload size={13} />
-          <span class="update-pill">{app.updateInfo.local} → {app.updateInfo.remote}</span>
+          {#if app.updateInfo.local === app.updateInfo.remote && app.updateInfo.tools_missing?.length}
+            <span class="update-pill">{app.updateInfo.tools_missing.length} tools missing</span>
+          {:else}
+            <span class="update-pill">{app.updateInfo.local} → {app.updateInfo.remote}{#if app.updateInfo.tools_missing?.length} · {app.updateInfo.tools_missing.length} missing{/if}</span>
+          {/if}
         {:else if app.updateInfo && !app.updateInfo.error}
           <CircleCheck size={13} />
           <span class="update-pill">Up to date {app.updateInfo.local}</span>
@@ -64,7 +68,7 @@
           <Activity size={13} /><span>Engine</span>
         {/if}
       </button>
-      <button class="btn btn-xs" onclick={() => app.checkUpdate(true)} disabled={app.updateChecking || app.busyUpdate}>
+      <button class="btn btn-xs" onclick={() => app.checkAndOpen()} disabled={app.updateChecking || app.busyUpdate}>
         <RefreshCw size={12} class={app.updateChecking ? 'spin' : ''} /> Check
       </button>
       <button class="btn btn-xs btn-amber" onclick={() => app.openChanges()} disabled={!app.updateAvailable || app.busyUpdate || app.updateChecking}>

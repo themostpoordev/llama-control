@@ -502,6 +502,7 @@ fn handle_connection(mut st: TcpStream) {
                 "/api/update_status" => (200, JSON_CT, Cow::Owned(update::update_status_json())),
                 "/api/changes" => (200, JSON_CT, Cow::Owned(update::changes_json())),
                 "/api/files" => (200, JSON_CT, Cow::Owned(files_json())),
+                "/api/tools" => (200, JSON_CT, Cow::Owned(engine::tools_json())),
                 _ => (404, JSON_CT, Cow::Borrowed("{\"error\":\"not found\"}")),
             };
             if !send_response(&mut st, code, ctype, resp.as_ref(), keep_alive) || !keep_alive {
@@ -620,6 +621,15 @@ mod tests {
         if !headers.is_empty() && !headers.ends_with("\r\n") { out.push_str("\r\n"); }
         out.push_str(&format!("Content-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body));
         out
+    }
+
+    #[test]
+    fn http_tools_lists_every_engine_tool() {
+        let resp = raw_request(&request("GET", "/api/tools", "", ""));
+        assert!(resp.starts_with("HTTP/1.1 200 OK"), "{}", resp);
+        for name in engine::ENGINE_TOOLS {
+            assert!(resp.contains(name), "missing {} in /api/tools", name);
+        }
     }
 
     #[test]

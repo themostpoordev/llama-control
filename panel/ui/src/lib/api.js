@@ -19,6 +19,7 @@ export const api = {
   stopEngine: () => request('POST', '/api/stop', {}),
   log: (name, offset) => request('GET', `/api/logs?name=${name}${offset == null ? '' : '&offset=' + offset}`),
   checkUpdate: (force = false) => request('GET', `/api/check_update${force ? '?force=1' : ''}`),
+  tools: () => request('GET', '/api/tools'),
   changes: () => request('GET', '/api/changes'),
   startUpdate: () => request('POST', '/api/update', {}),
   rescanModels: () => request('POST', '/api/models/rescan', {}),
