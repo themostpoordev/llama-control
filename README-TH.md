@@ -1,3 +1,5 @@
+<img src="assets/icon.png" alt="Llama Control logo" width="112" height="112" />
+
 # Llama Control
 
 แผงควบคุม llama.cpp แบบเว็บที่รันอยู่ในเครื่องคนเดียว เอาไว้ดูรายการโมเดล GGUF บันทึกค่าตั้งแยกแต่ละโมเดล เก็บ sampling preset สั่งรันและหยุด llama-server ดู log และเช็กอัปเดต engine

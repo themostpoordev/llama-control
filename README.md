@@ -1,3 +1,5 @@
+<img src="assets/icon.png" alt="Llama Control logo" width="112" height="112" />
+
 # Llama Control
 
 A local web panel for running llama.cpp on one machine. It lists the GGUF models on disk, keeps settings separate for each model, stores sampling presets, starts and stops llama-server, shows logs, and checks for engine updates.
