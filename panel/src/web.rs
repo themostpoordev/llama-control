@@ -123,15 +123,19 @@ fn reason(code: u16) -> &'static str {
     }
 }
 
-fn send_response(st: &mut TcpStream, code: u16, ctype: &str, body: &str, keep_alive: bool) -> bool {
+fn send_bytes(st: &mut TcpStream, code: u16, ctype: &str, body: &[u8], keep_alive: bool) -> bool {
     let conn = if keep_alive { "keep-alive" } else { "close" };
     let head = format!(
         "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nConnection: {}\r\n\r\n",
         code, reason(code), ctype, body.len(), conn
     );
     if st.write_all(head.as_bytes()).is_err() { return false; }
-    if !body.is_empty() && st.write_all(body.as_bytes()).is_err() { return false; }
+    if !body.is_empty() && st.write_all(body).is_err() { return false; }
     st.flush().is_ok()
+}
+
+fn send_response(st: &mut TcpStream, code: u16, ctype: &str, body: &str, keep_alive: bool) -> bool {
+    send_bytes(st, code, ctype, body.as_bytes(), keep_alive)
 }
 
 fn err_json(msg: &str) -> String { format!("{{\"error\":{}}}", esc(msg)) }
@@ -485,9 +489,14 @@ fn handle_connection(mut st: TcpStream) {
                 serve_events(&mut st);
                 return;
             }
+            if path == "/icon.png" || path == "/favicon.ico" {
+                if !send_bytes(&mut st, 200, "image/png", include_bytes!("../../assets/icon.png"), keep_alive) || !keep_alive {
+                    return;
+                }
+            } else {
             let (code, ctype, resp): (u16, &str, Cow<'static, str>) = match path.as_str() {
                 "/" | "/index.html" => (200, "text/html; charset=utf-8", Cow::Borrowed(include_str!("../ui/dist/index.html"))),
-                "/icon.svg" | "/favicon.ico" => (200, "image/svg+xml", Cow::Borrowed(include_str!("../../assets/llama-muse.svg"))),
+                "/icon.svg" => (200, "image/svg+xml", Cow::Borrowed(include_str!("../../assets/llama-muse.svg"))),
                 "/api/ping" => (200, JSON_CT, Cow::Borrowed("{\"ok\":true}")),
                 "/api/state" => (200, JSON_CT, Cow::Owned(state_json())),
                 "/api/logs" => {
@@ -507,6 +516,7 @@ fn handle_connection(mut st: TcpStream) {
             };
             if !send_response(&mut st, code, ctype, resp.as_ref(), keep_alive) || !keep_alive {
                 return;
+            }
             }
         } else if method == "POST" {
             let j = match parse_json_object(&body) {
@@ -621,6 +631,13 @@ mod tests {
         if !headers.is_empty() && !headers.ends_with("\r\n") { out.push_str("\r\n"); }
         out.push_str(&format!("Content-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body));
         out
+    }
+
+    #[test]
+    fn http_icon_png_serves_png() {
+        let resp = raw_request(&request("GET", "/icon.png", "", ""));
+        assert!(resp.starts_with("HTTP/1.1 200 OK"), "{}", resp);
+        assert!(resp.contains("Content-Type: image/png"), "{}", resp);
     }
 
     #[test]

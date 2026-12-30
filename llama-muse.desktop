@@ -9,6 +9,7 @@ Icon=/path/to/llama.cpp-tuned/assets/llama-muse.svg
 Terminal=false
 Categories=Utility;Chat;
 StartupNotify=false
+StartupWMClass=llama-control
 Actions=Update;Stop;
 
 [Desktop Action Update]
