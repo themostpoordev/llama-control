@@ -88,6 +88,8 @@ cd ..
 
 `panel/Cargo.toml` ใช้ build Rust ตัวเดียวกันผ่าน Cargo (`cargo test --manifest-path panel/Cargo.toml`, `cargo build --release --manifest-path panel/Cargo.toml`) ส่วน GitHub Actions รัน build UI, Rust test และ release build ใน `.github/workflows/ci.yml`
 
+`update-llama.sh` จะ build เครื่องมือ quantize และ evaluation เพิ่มด้วย — `llama-imatrix`, `llama-quantize`, `llama-perplexity`, `llama-export-lora`, `llama-gguf-split` และ `llama-tokenize` — และ copy GGUF converters (`convert_hf_to_gguf.py`, `convert_lora_to_gguf.py`, `conversion/`, `gguf-py/`) ไว้ใน `converters/`
+
 repo นี้ไม่มี binary ของ engine, CUDA library หรือไฟล์โมเดล
 
 ## วิธีรัน

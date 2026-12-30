@@ -1,6 +1,7 @@
 # runtime / build artifacts
 bin/
 runtime/
+converters/
 models/
 logs/
 backup/

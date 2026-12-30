@@ -88,6 +88,8 @@ cd ..
 
 `panel/Cargo.toml` provides the same Rust build for Cargo (`cargo test --manifest-path panel/Cargo.toml`, `cargo build --release --manifest-path panel/Cargo.toml`). GitHub Actions runs the UI build, Rust tests, and release build in `.github/workflows/ci.yml`.
 
+`update-llama.sh` also builds the quantization and evaluation tools — `llama-imatrix`, `llama-quantize`, `llama-perplexity`, `llama-export-lora`, `llama-gguf-split`, and `llama-tokenize` — and copies the GGUF converters (`convert_hf_to_gguf.py`, `convert_lora_to_gguf.py`, `conversion/`, `gguf-py/`) into `converters/`.
+
 This repository does not include engine binaries, CUDA libraries, or model files.
 
 ## Run

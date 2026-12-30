@@ -16,6 +16,9 @@ CMAKE_SHA256="0a00a79ae6bf9f829d9b88a9b1a770db7a5d6fc188cc18cdec698916ec9c257a"
 LLAMA_REPO="${LLAMA_REPO:-https://github.com/ggml-org/llama.cpp.git}"
 LLAMA_CPP_COMMIT="${LLAMA_CPP_COMMIT:-master}"
 CUDA_ARCH="${LLAMA_CUDA_ARCH:-86-real}"
+ENGINE_TOOLS="llama-server llama-cli llama-bench llama-tokenize llama-imatrix llama-quantize llama-perplexity llama-export-lora llama-gguf-split"
+CONVERT_FILES="convert_hf_to_gguf.py convert_lora_to_gguf.py"
+CONVERT_DIRS="gguf-py conversion"
 
 verify_sha256() {
   local file="$1" want="$2"
@@ -39,17 +42,32 @@ stop_server() {
   sleep 1
 }
 
+restore_binaries() {
+  local bdir="$1" tool
+  mkdir -p "$DIR/bin"
+  for tool in $ENGINE_TOOLS; do
+    if [ -f "$bdir/$tool" ]; then
+      cp -f "$bdir/$tool" "$DIR/bin/$tool"
+    else
+      rm -f "$DIR/bin/$tool"
+    fi
+  done
+  if [ -d "$bdir/converters" ]; then
+    rm -rf "$DIR/converters"
+    cp -a "$bdir/converters" "$DIR/converters"
+  fi
+}
+
 rollback() {
   local latest
   latest="$(ls -1dt "$BACKUP_ROOT"/*/ 2>/dev/null | head -1 || true)"
-  if [ -z "$latest" ]; then
+  if [ -z "$latest" ] || [ ! -f "$latest/llama-server" ]; then
     echo "No engine backup found under $BACKUP_ROOT" >&2
     exit 1
   fi
   echo "Restoring engine binaries from $latest"
   stop_server
-  mkdir -p "$DIR/bin"
-  cp -f "$latest/llama-server" "$latest/llama-cli" "$latest/llama-bench" "$DIR/bin/"
+  restore_binaries "$latest"
   LD_LIBRARY_PATH="$DIR/runtime" "$DIR/bin/llama-server" --version
   echo "Rollback done."
   exit 0
@@ -67,7 +85,7 @@ TMP="$(mktemp -d "$DIR/.update-tmp.XXXXXX")"
 cleanup() { rm -rf "$TMP"; }
 trap cleanup EXIT
 
-echo "[1/7] Downloading toolchain + source metadata..."
+echo "[1/8] Downloading toolchain + source metadata..."
 mkdir -p "$TMP/dl" "$TMP/tools/cmake" "$TMP/cuda-tree" "$TMP/cccl-tree"
 curl -L --fail -o "$TMP/dl/cuda.pkg.tar.zst" "$CUDA_URL"
 curl -L --fail -o "$TMP/dl/cccl.pkg.tar.zst" "$CCCL_URL"
@@ -76,7 +94,7 @@ verify_sha256 "$TMP/dl/cuda.pkg.tar.zst" "$CUDA_SHA256"
 verify_sha256 "$TMP/dl/cccl.pkg.tar.zst" "$CCCL_SHA256"
 verify_sha256 "$TMP/dl/cmake.tar.gz" "$CMAKE_SHA256"
 
-echo "[2/7] Extracting toolchain..."
+echo "[2/8] Extracting toolchain..."
 tar -xzf "$TMP/dl/cmake.tar.gz" -C "$TMP/tools/cmake" --strip-components=1
 bsdtar -xf "$TMP/dl/cuda.pkg.tar.zst" -C "$TMP/cuda-tree"
 bsdtar -xf "$TMP/dl/cccl.pkg.tar.zst" -C "$TMP/cccl-tree"
@@ -84,7 +102,7 @@ bsdtar -xf "$TMP/dl/cccl.pkg.tar.zst" -C "$TMP/cccl-tree"
 rm -f "$TMP/cuda-tree/opt/cuda/targets/x86_64-linux/include/cccl"
 mv "$TMP/cccl-tree/usr/include/cccl" "$TMP/cuda-tree/opt/cuda/targets/x86_64-linux/include/cccl"
 
-echo "[3/7] Cloning llama.cpp ($LLAMA_CPP_COMMIT)..."
+echo "[3/8] Cloning llama.cpp ($LLAMA_CPP_COMMIT)..."
 if [ "$LLAMA_CPP_COMMIT" = "master" ]; then
   git clone --depth 1 "$LLAMA_REPO" "$TMP/src" >/dev/null 2>&1
 else
@@ -95,7 +113,7 @@ else
 fi
 git -C "$TMP/src" log -1 --format='commit %h %ci %s'
 
-echo "[4/7] Configuring..."
+echo "[4/8] Configuring..."
 export PATH="$TMP/tools/cmake/bin:$TMP/cuda-tree/opt/cuda/bin:$PATH"
 export LD_LIBRARY_PATH="$TMP/cuda-tree/opt/cuda/lib:${LD_LIBRARY_PATH:-}"
 CUDA_ROOT="$TMP/cuda-tree/opt/cuda"
@@ -126,10 +144,28 @@ if [ "${UPDATE_PREP_ONLY:-0}" = "1" ]; then
   exit 0
 fi
 
-echo "[5/7] Building (takes ~15-20 min)..."
-cmake --build "$TMP/build" --target llama-server llama-cli llama-bench -j 6
+echo "[5/8] Building (takes ~15-20 min)..."
+cmake --build "$TMP/build" --target \
+  llama-server llama-cli llama-bench llama-tokenize \
+  llama-imatrix llama-quantize llama-perplexity \
+  llama-export-lora llama-gguf-split -j 6
 
-echo "[6/7] Backing up current binaries..."
+echo "[6/8] Verifying build output before install..."
+for tool in $ENGINE_TOOLS; do
+  [ -x "$TMP/build/bin/$tool" ] || { echo "Missing built tool: $tool" >&2; exit 1; }
+done
+for f in $CONVERT_FILES; do
+  [ -f "$TMP/src/$f" ] || { echo "Missing converter: $f" >&2; exit 1; }
+done
+for d in $CONVERT_DIRS; do
+  [ -d "$TMP/src/$d" ] || { echo "Missing converter package: $d" >&2; exit 1; }
+done
+rm -rf "$TMP/converters-stage"
+mkdir -p "$TMP/converters-stage"
+for f in $CONVERT_FILES; do cp -af "$TMP/src/$f" "$TMP/converters-stage/"; done
+for d in $CONVERT_DIRS; do cp -a "$TMP/src/$d" "$TMP/converters-stage/"; done
+
+echo "[7/8] Backing up current binaries..."
 mkdir -p "$DIR/bin" "$DIR/runtime" "$BACKUP_ROOT"
 backup_dir=""
 if [ -x "$DIR/bin/llama-server" ]; then
@@ -137,22 +173,40 @@ if [ -x "$DIR/bin/llama-server" ]; then
   stamp="$(date +%Y%m%d-%H%M%S)"
   backup_dir="$BACKUP_ROOT/${stamp}-${cur_commit:-unknown}"
   mkdir -p "$backup_dir"
-  cp -f "$DIR/bin/llama-server" "$DIR/bin/llama-cli" "$DIR/bin/llama-bench" "$backup_dir/"
+  for tool in $ENGINE_TOOLS; do
+    [ -f "$DIR/bin/$tool" ] && cp -f "$DIR/bin/$tool" "$backup_dir/"
+  done
+  if [ -d "$DIR/converters" ]; then cp -a "$DIR/converters" "$backup_dir/converters"; fi
   echo "Previous engine saved to $backup_dir"
 fi
 
-echo "[7/7] Installing new engine to $DIR..."
+echo "[8/8] Installing new engine to $DIR..."
 stop_server
-cp -f "$TMP/build/bin/llama-server" "$TMP/build/bin/llama-cli" "$TMP/build/bin/llama-bench" "$DIR/bin/"
+for tool in $ENGINE_TOOLS; do cp -f "$TMP/build/bin/$tool" "$DIR/bin/$tool"; done
+rm -rf "$DIR/converters"
+cp -a "$TMP/converters-stage" "$DIR/converters"
 cp -af "$CUDA_ROOT"/lib/libcudart.so.13* "$CUDA_ROOT"/lib/libcublas.so.13* "$CUDA_ROOT"/lib/libcublasLt.so.13* "$DIR/runtime/"
 if ! LD_LIBRARY_PATH="$DIR/runtime" "$DIR/bin/llama-server" --version; then
   echo "New engine failed verification." >&2
-  if [ -n "$backup_dir" ] && [ -x "$backup_dir/llama-server" ]; then
-    echo "Restoring previous binaries from $backup_dir" >&2
-    cp -f "$backup_dir/llama-server" "$backup_dir/llama-cli" "$backup_dir/llama-bench" "$DIR/bin/" || true
+  if [ -n "$backup_dir" ]; then
+    echo "Restoring previous engine from $backup_dir" >&2
+    restore_binaries "$backup_dir"
   fi
   exit 1
 fi
+for tool in $ENGINE_TOOLS; do
+  [ -x "$DIR/bin/$tool" ] || {
+    echo "Missing $tool after update." >&2
+    if [ -n "$backup_dir" ]; then restore_binaries "$backup_dir"; fi
+    exit 1
+  }
+done
+for f in $CONVERT_FILES; do
+  [ -f "$DIR/converters/$f" ] || { echo "Missing converter after update: $f" >&2; exit 1; }
+done
+for d in $CONVERT_DIRS; do
+  [ -d "$DIR/converters/$d" ] || { echo "Missing converter package after update: $d" >&2; exit 1; }
+done
 
 # Keep the three newest binary backups.
 ls -1dt "$BACKUP_ROOT"/*/ 2>/dev/null | tail -n +4 | xargs -r rm -rf
