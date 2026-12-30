@@ -17,6 +17,13 @@ LLAMA_REPO="${LLAMA_REPO:-https://github.com/ggml-org/llama.cpp.git}"
 LLAMA_CPP_COMMIT="${LLAMA_CPP_COMMIT:-master}"
 CUDA_ARCH="${LLAMA_CUDA_ARCH:-86-real}"
 ENGINE_TOOLS="llama-server llama-cli llama-bench llama-tokenize llama-imatrix llama-quantize llama-perplexity llama-export-lora llama-gguf-split"
+# Also pick up any extra llama-* engine tools already installed in bin/.
+for f in "$DIR"/bin/llama-*; do
+  [ -f "$f" ] || continue
+  n="$(basename "$f")"
+  [ "$n" = "llama-panel" ] && continue
+  case " $ENGINE_TOOLS " in *" $n "*) ;; *) ENGINE_TOOLS="$ENGINE_TOOLS $n" ;; esac
+done
 CONVERT_FILES="convert_hf_to_gguf.py convert_lora_to_gguf.py"
 CONVERT_DIRS="gguf-py conversion"
 
@@ -145,10 +152,7 @@ if [ "${UPDATE_PREP_ONLY:-0}" = "1" ]; then
 fi
 
 echo "[5/8] Building (takes ~15-20 min)..."
-cmake --build "$TMP/build" --target \
-  llama-server llama-cli llama-bench llama-tokenize \
-  llama-imatrix llama-quantize llama-perplexity \
-  llama-export-lora llama-gguf-split -j 6
+cmake --build "$TMP/build" --target $ENGINE_TOOLS -j 6
 
 echo "[6/8] Verifying build output before install..."
 for tool in $ENGINE_TOOLS; do

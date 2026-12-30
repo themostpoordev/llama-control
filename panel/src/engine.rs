@@ -319,11 +319,42 @@ pub fn start_engine(body: &J) -> Result<String, String> {
     Ok(format!("{{\"ok\":true,\"pid\":{},\"command\":{}}}", pid, cmd_json))
 }
 
-/// Engine toolchain binaries installed by update-llama.sh.
-pub const ENGINE_TOOLS: [&str; 9] = [
+const DEFAULT_ENGINE_TOOLS: [&str; 9] = [
     "llama-server", "llama-cli", "llama-bench", "llama-tokenize", "llama-imatrix",
     "llama-quantize", "llama-perplexity", "llama-export-lora", "llama-gguf-split",
 ];
+
+fn parse_tools_from_script(text: &str) -> Vec<String> {
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("ENGINE_TOOLS=") {
+            let value = rest.trim().trim_matches('"').trim_matches('\'');
+            let list: Vec<String> = value.split_whitespace().map(|s| s.to_string()).filter(|s| !s.is_empty()).collect();
+            if !list.is_empty() { return list; }
+        }
+    }
+    Vec::new()
+}
+
+/// Tool names from update-llama.sh plus any extra llama-* binaries already in bin/.
+pub fn engine_tools() -> Vec<String> {
+    let script = fs::read_to_string(paths::base_dir().join("update-llama.sh")).unwrap_or_default();
+    let mut tools = parse_tools_from_script(&script);
+    if tools.is_empty() {
+        tools = DEFAULT_ENGINE_TOOLS.iter().map(|s| s.to_string()).collect();
+    }
+    if let Ok(rd) = fs::read_dir(paths::base_dir().join("bin")) {
+        let mut extras: Vec<String> = rd.flatten()
+            .filter_map(|e| e.file_name().to_str().map(|s| s.to_string()))
+            .filter(|n| n.starts_with("llama-") && n != "llama-panel")
+            .collect();
+        extras.sort();
+        for name in extras {
+            if !tools.contains(&name) { tools.push(name); }
+        }
+    }
+    tools
+}
 
 fn tool_ready(name: &str) -> bool {
     let path = paths::base_dir().join("bin").join(name);
@@ -332,14 +363,17 @@ fn tool_ready(name: &str) -> bool {
         .unwrap_or(false)
 }
 
-pub fn missing_tools() -> Vec<&'static str> {
-    ENGINE_TOOLS.iter().copied().filter(|name| !tool_ready(name)).collect()
+pub fn missing_tools() -> Vec<String> {
+    engine_tools().into_iter().filter(|name| !tool_ready(name)).collect()
 }
 
 /// JSON status for every engine tool, metadata-only (does not execute binaries).
 pub fn tools_json() -> String {
-    let mut items: Vec<String> = Vec::with_capacity(ENGINE_TOOLS.len());
-    for name in ENGINE_TOOLS {
+    let names = engine_tools();
+    let ready_count = names.iter().filter(|n| tool_ready(n.as_str())).count();
+    let mut items: Vec<String> = Vec::with_capacity(names.len());
+    for name in &names {
+        let name = name.as_str();
         let path = paths::base_dir().join("bin").join(name);
         let meta = fs::metadata(&path).ok();
         let exists = meta.as_ref().map(|m| m.is_file()).unwrap_or(false);
@@ -355,11 +389,10 @@ pub fn tools_json() -> String {
             esc(name), exists, executable, exists && executable, size, modified
         ));
     }
-    let missing: Vec<String> = missing_tools().iter().map(|n| esc(n)).collect();
+    let missing: Vec<String> = names.iter().filter(|n| !tool_ready(n.as_str())).map(|n| esc(n.as_str())).collect();
     format!(
         "{{\"tools\":[{}],\"missing\":[{}],\"total\":{},\"ready\":{}}}",
-        items.join(","), missing.join(","), ENGINE_TOOLS.len(),
-        ENGINE_TOOLS.len().saturating_sub(missing.len())
+        items.join(","), missing.join(","), names.len(), ready_count
     )
 }
 
@@ -539,9 +572,16 @@ mod tests {
 
     #[test]
     fn engine_tools_list_is_complete() {
-        assert_eq!(ENGINE_TOOLS.len(), 9);
+        let tools = engine_tools();
         for name in ["llama-server", "llama-quantize", "llama-imatrix", "llama-export-lora", "llama-tokenize"] {
-            assert!(ENGINE_TOOLS.contains(&name));
+            assert!(tools.iter().any(|t| t == name));
         }
+        assert!(!tools.iter().any(|t| t == "llama-panel"));
+    }
+
+    #[test]
+    fn parses_tool_list_from_update_script() {
+        let parsed = parse_tools_from_script("x=1\nENGINE_TOOLS=\"llama-server llama-finetune\"\n");
+        assert_eq!(parsed, vec!["llama-server", "llama-finetune"]);
     }
 }

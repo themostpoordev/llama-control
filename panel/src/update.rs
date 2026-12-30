@@ -47,6 +47,7 @@ pub fn check_update_json(force: bool) -> String {
         Err(e) => { remote = None; err = Some(e.to_string()); }
     }
     let missing_tools = crate::engine::missing_tools();
+    let tools_total = crate::engine::engine_tools().len();
     let update_available = matches!((&local, &remote), (Some(l), Some(r)) if l != r)
         || (!missing_tools.is_empty() && remote.is_some());
     let local_s = local.map(|v| esc(&v)).unwrap_or_else(|| "null".into());
@@ -55,7 +56,7 @@ pub fn check_update_json(force: bool) -> String {
     let missing_s: Vec<String> = missing_tools.iter().map(|n| esc(n)).collect();
     let body = format!(
         "{{\"local\":{},\"remote\":{},\"update_available\":{},\"error\":{},\"checked_at\":{},\"tools_missing\":[{}],\"tools_total\":{}}}",
-        local_s, remote_s, update_available, err_s, now_secs(), missing_s.join(","), crate::engine::ENGINE_TOOLS.len()
+        local_s, remote_s, update_available, err_s, now_secs(), missing_s.join(","), tools_total
     );
     if let Ok(mut g) = UPDATE_CHECK_CACHE.lock() { *g = Some((Instant::now(), body.clone())); }
     body

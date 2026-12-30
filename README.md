@@ -15,7 +15,7 @@ English | [ไทย](./README-TH.md)
 - Remembers load settings for each model, such as context length, GPU layers, KV cache type, MoE options, and draft options.
 - Manages sampling presets for temperature, top-p, top-k, min-p, and repeat penalty.
 - Shows live logs for llama-server and for engine updates.
-- Checks the installed engine commit against llama.cpp master. The update dialog lists commits, changed files, and patches from GitHub. Pressing update runs `update-llama.sh` inside the panel. The Check and Update dialog lists the status of all nine engine tools, and update.log logs each tool.
+- Checks the installed engine commit against llama.cpp master. The update dialog lists commits, changed files, and patches from GitHub. Pressing update runs `update-llama.sh` inside the panel. The Check and Update dialog detects the engine tools from `ENGINE_TOOLS` in `update-llama.sh` plus any `bin/llama-*` binaries found on disk, lists each tool, and logs each tool in update.log.
 - Starts with a model picker, then opens the full config in tabs: Engine & GPU, Draft, Sampling, Advanced, and Config & Presets.
 - Config edits stay in memory until Save (Ctrl+S). Discard restores the last saved config, and switching models with unsaved changes asks first, so profiles are not overwritten silently.
 - The Config & Presets tab downloads, imports, and resets config.json, profiles.json, and presets.json. It lists saved configs and sampling presets; Use loads one for the selected model, Save stores it, and the trash button deletes an entry.

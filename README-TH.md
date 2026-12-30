@@ -15,7 +15,7 @@
 - จำค่าตั้งของแต่ละโมเดลแยกกัน เช่น context, GPU layers, KV cache, ค่า MoE และค่าตั้ง draft
 - สร้าง แก้ไข และลบ sampling preset สำหรับ temperature, top-p, top-k, min-p และ repeat penalty
 - ดู log ของ llama-server และ log ของการอัปเดตแบบสด
-- เทียบ commit ของ engine ที่ติดตั้งอยู่กับ master ของ llama.cpp แล้วเปิดหน้าต่างรายละเอียดที่แสดง commit, ไฟล์ที่เปลี่ยน และ patch จาก GitHub กดอัปเดตแล้วจะรัน `update-llama.sh` ในแผงนี้เลย หน้า Check และ Update แสดงสถานะ tools ทั้ง 9 ตัว และ update.log บันทึกทีละ tool
+- เทียบ commit ของ engine ที่ติดตั้งอยู่กับ master ของ llama.cpp แล้วเปิดหน้าต่างรายละเอียดที่แสดง commit, ไฟล์ที่เปลี่ยน และ patch จาก GitHub กดอัปเดตแล้วจะรัน `update-llama.sh` ในแผงนี้เลย หน้า Check และ Update ตรวจจับ tools จาก `ENGINE_TOOLS` ใน `update-llama.sh` รวมกับไฟล์ `bin/llama-*` ที่มีอยู่ แสดงสถานะทุกตัว และ update.log บันทึกทีละ tool
 - เปิดมาก่อนด้วยหน้าเลือกโมเดล แล้วค่อยแสดง config เป็นแท็บ Engine & GPU, Draft, Sampling, Advanced และ Config & Presets
 - ค่า config ที่แก้จะยังอยู่ในหน่วยความจำจนกว่าจะกด Save (Ctrl+S) กด Discard เพื่อย้อนกลับค่าเดิม และถ้าเปลี่ยนโมเดลระหว่างยังไม่เซฟจะมีคำถามก่อน จึงไม่เขียน profile ทับเงียบ ๆ
 - แท็บ Config & Presets ใช้ download, import และ reset ไฟล์ config.json, profiles.json, presets.json พร้อมรายการ saved config และ sampling preset ที่กด Use เพื่อใช้กับโมเดลที่เลือก แล้วกด Save เพื่อบันทึก หรือลบรายการนั้น

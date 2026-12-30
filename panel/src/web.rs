@@ -627,8 +627,8 @@ mod tests {
     fn http_tools_lists_every_engine_tool() {
         let resp = raw_request(&request("GET", "/api/tools", "", ""));
         assert!(resp.starts_with("HTTP/1.1 200 OK"), "{}", resp);
-        for name in engine::ENGINE_TOOLS {
-            assert!(resp.contains(name), "missing {} in /api/tools", name);
+        for name in engine::engine_tools() {
+            assert!(resp.contains(&name), "missing {} in /api/tools", name);
         }
     }
 
