@@ -255,7 +255,8 @@ impl Config {
         };
         if !matches!(cfg.flash_attn.as_str(), "auto" | "on" | "off") { cfg.flash_attn = "auto".into(); }
         if !matches!(cfg.draft_sampling.as_str(), "probabilistic" | "greedy") { cfg.draft_sampling = "probabilistic".into(); }
-        if !matches!(cfg.spec_type.as_str(), "none" | "draft-dflash" | "draft-dflash2") { cfg.spec_type = "none".into(); }
+        if !matches!(cfg.spec_type.as_str(), "none" | "draft-dflash" | "draft-dflash2" | "draft-dfly") { cfg.spec_type = "none".into(); }
+        if cfg.spec_type == "draft-dfly" { cfg.draft_sampling = "greedy".into(); }
         if !matches!(cfg.reasoning_effort.as_str(), "low" | "medium" | "high" | "xhigh" | "") { cfg.reasoning_effort = "xhigh".into(); }
         if !matches!(cfg.load_mode.as_str(), "auto" | "none" | "mmap" | "mlock" | "mmap+mlock" | "dio") { cfg.load_mode = "auto".into(); }
         if !matches!(cfg.act_type.as_str(), "f32" | "bf16") { cfg.act_type = "f32".into(); }
@@ -660,6 +661,13 @@ pub fn reset_presets() -> Result<usize, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn draft_dfly_forces_greedy() {
+        let c = Config::normalize(&parse_json(r#"{"spec_type":"draft-dfly","draft_sampling":"probabilistic"}"#).unwrap());
+        assert_eq!(c.spec_type, "draft-dfly");
+        assert_eq!(c.draft_sampling, "greedy");
+    }
 
     #[test]
     fn defaults_normalize() {

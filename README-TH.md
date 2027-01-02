@@ -107,7 +107,7 @@ fish run-muse.fish
 
 UI ของ panel อยู่ที่ `http://127.0.0.1:8090` หลังโหลดโมเดลแล้ว chat UI จะอยู่ที่ `http://127.0.0.1:8080`
 
-รัน `./install-desktop.sh` เพื่อติดตั้ง `llama-muse.desktop` ลงหน้าเดสก์ท็อปและ app menu ด้วย path ของ checkout นี้
+รัน `./install-desktop.sh` เพื่อติดตั้ง `llama-control.desktop` ลงหน้าเดสก์ท็อปและ app menu ด้วย path ของ checkout นี้
 
 ## ไฟล์ที่บันทึกไว้
 

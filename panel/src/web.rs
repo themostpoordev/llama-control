@@ -496,7 +496,6 @@ fn handle_connection(mut st: TcpStream) {
             } else {
             let (code, ctype, resp): (u16, &str, Cow<'static, str>) = match path.as_str() {
                 "/" | "/index.html" => (200, "text/html; charset=utf-8", Cow::Borrowed(include_str!("../ui/dist/index.html"))),
-                "/icon.svg" => (200, "image/svg+xml", Cow::Borrowed(include_str!("../../assets/llama-muse.svg"))),
                 "/api/ping" => (200, JSON_CT, Cow::Borrowed("{\"ok\":true}")),
                 "/api/state" => (200, JSON_CT, Cow::Owned(state_json())),
                 "/api/logs" => {

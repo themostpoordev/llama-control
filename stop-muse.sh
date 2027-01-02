@@ -4,7 +4,7 @@ set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LOG_DIR="$DIR/logs"
-ICON="$DIR/assets/llama-muse.svg"
+ICON="$DIR/assets/icon.png"
 stopped=0
 
 target="$(readlink -f "$DIR/bin/llama-server" 2>/dev/null || echo "$DIR/bin/llama-server")"

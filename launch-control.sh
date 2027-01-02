@@ -7,9 +7,10 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PORT="${LLAMA_PANEL_PORT:-8090}"
 URL="http://127.0.0.1:$PORT"
 LOG_DIR="$DIR/logs"
-ICON="$DIR/assets/llama-muse.svg"
+ICON="$DIR/assets/icon.png"
 mkdir -p "$LOG_DIR"
 export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
+export CHROME_DESKTOP="${CHROME_DESKTOP:-llama-control.desktop}"
 
 panel_up() { curl -fsS --max-time 1 "$URL/api/ping" >/dev/null 2>&1; }
 

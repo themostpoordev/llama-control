@@ -1,6 +1,11 @@
 <script>
   import { Zap } from '@lucide/svelte'
   import { app } from '../../lib/state.svelte.js'
+
+  function onSpecChange() {
+    if (app.config.spec_type === 'draft-dfly') app.config.draft_sampling = 'greedy'
+    app.scheduleSave()
+  }
 </script>
 
 <div>
@@ -11,9 +16,10 @@
   <div class="grid gap-x-4 gap-y-3.5 sm:grid-cols-2 xl:grid-cols-3">
     <div>
       <label class="field-label" for="spec-type">Spec type</label>
-      <select id="spec-type" class="select" bind:value={app.config.spec_type} onchange={() => app.scheduleSave()}>
+      <select id="spec-type" class="select" bind:value={app.config.spec_type} onchange={() => onSpecChange()}>
         <option value="draft-dflash">draft-dflash (auto-detect)</option>
         <option value="draft-dflash2">draft-dflash2</option>
+        <option value="draft-dfly">draft-dfly (HY4 Flash, greedy)</option>
         <option value="none">none (disable draft)</option>
       </select>
     </div>
@@ -45,6 +51,6 @@
   </div>
   <div class="card-soft mt-4 px-3.5 py-2.5 text-[11.5px] leading-relaxed t-muted">
     <Zap size={12} class="mr-1 inline -translate-y-px t-accent" />
-    draft-dflash picks draft-dflash2 heads automatically. Set spec type to none when no draft is wanted. A draft is suggested when its name matches the model.
+    draft-dflash picks draft-dflash2 heads automatically. draft-dfly requires a dedicated draft model and greedy sampling. Set spec type to none when no draft is wanted.
   </div>
 </div>

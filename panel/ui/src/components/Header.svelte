@@ -11,7 +11,7 @@
 <header class="sticky top-0 z-40 border-b border-line" style="background-color: var(--bg); box-shadow: 0 1px 0 rgba(255,255,255,0.02);">
   <div class="mx-auto flex max-w-[1500px] items-center gap-4 px-5 py-2.5">
     <div class="flex min-w-0 items-center gap-3">
-      <img src="/icon.svg" alt="" class="h-9 w-9 flex-none rounded-[10px]" />
+      <img src="/icon.png" alt="" class="h-9 w-9 flex-none rounded-[10px]" />
       <div class="min-w-0">
         <h1 class="text-[15.5px] font-semibold leading-tight tracking-tight t-ink">Llama Control</h1>
         <p class="truncate font-mono text-[10.5px] t-dim">tuned llama.cpp · {gpuLabel} · :{app.engine?.port || 8080}</p>

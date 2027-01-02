@@ -3,9 +3,9 @@ Type=Application
 Version=1.0
 Name=Llama Control
 Comment=Manage tuned llama.cpp: pick model, edit config, load, view logs, update engine
-# Replace /path/to/llama.cpp-tuned with your checkout path before installing
+# Install with ./install-desktop.sh
 Exec=/path/to/llama.cpp-tuned/launch-control.sh
-Icon=/path/to/llama.cpp-tuned/assets/llama-muse.svg
+Icon=/path/to/llama.cpp-tuned/assets/icon.png
 Terminal=false
 Categories=Utility;Chat;
 StartupNotify=false
